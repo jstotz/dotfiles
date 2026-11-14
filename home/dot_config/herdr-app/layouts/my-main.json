@@ -109,7 +109,7 @@
                 "pane": {
                   "header": {
                     "content": {
-                      "mod": "herdr-nvim-header",
+                      "mod": "my-files-header",
                       "props": {
                         "replaces": {
                           "mod": "pane"
@@ -147,7 +147,7 @@
                       "id": "files",
                       "type": "block",
                       "content": {
-                        "mod": "herdr-nvim",
+                        "mod": "my-files",
                         "props": {
                           "replaces": {
                             "mod": "files"
@@ -225,9 +225,9 @@
   ],
   "floating": [
     {
-      "id": "herdr-nvim-sync",
+      "id": "my-files-sync",
       "content": {
-        "mod": "herdr-nvim",
+        "mod": "my-files",
         "props": {
           "role": "sync"
         }
@@ -245,6 +245,14 @@
       },
       "edge": "bottom",
       "align": "start"
+    },
+    {
+      "id": "herdr-nvim-relay",
+      "content": {
+        "mod": "herdr-nvim"
+      },
+      "edge": "bottom",
+      "align": "end"
     }
   ]
 }

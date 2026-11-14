@@ -1,7 +1,7 @@
 // The button that hides and shows the right panel, in its own small block beside
 // the tab bar, and the key command that does the same. Also `editor` (cmd-e):
 // with the Changes tab showing, My Review opens its file in the tab's nvim;
-// otherwise herdr-nvim's own cmd-e (its tree and nvim). And `review` (cmd-r):
+// otherwise My Files' cmd-e (the Files tab with the tab's nvim). And `review` (cmd-r):
 // opens the panel on the Changes tab with My Review holding the keyboard, or,
 // when it holds the keyboard already, hides the panel again. And `prs` (cmd-g):
 // the Branch PR tab, shown or hidden; `artifacts` likewise for My Artifacts.
@@ -37,7 +37,7 @@ export class PanelToggle {
   editor() {
     const panel = this.panel(), stack = findNode(layout(), "panel-body");
     if (panel && !panel.hidden && stack?.active === "changes") run("my-review.edit");
-    else run("mod.open", { name: "herdr-nvim" });
+    else run("mod.open", { name: "my-files" });
   }
 
   // A panel tab by its block id: shown, or hidden when it's already showing.

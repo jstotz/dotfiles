@@ -21,3 +21,5 @@
 .config/herdr-app/mods/reviewer
 .local/bin/reviewer-viewed
 .local/lib/reviewer-viewed
+# herdr-nvim's own app mods, replaced by My Files (mods/herdr-nvim is now a relay).
+.config/herdr-app/mods/herdr-nvim-header

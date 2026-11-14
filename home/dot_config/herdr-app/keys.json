@@ -59,8 +59,8 @@
     "ctrl-9": "space.select:9",
     "cmd-shift-b": "my-sidebar.toggle-panel",
     "cmd-e": "my-sidebar.editor",
-    "cmd-o": "herdr-nvim.pick",
-    "cmd-shift-e": "herdr-nvim.reveal",
+    "cmd-o": "my-files.pick",
+    "cmd-shift-e": "my-files.reveal",
     "cmd-k": "micro.toggle",
     "cmd-r": "my-sidebar.review",
     "cmd-g": "my-sidebar.prs"
