@@ -172,6 +172,13 @@
                       "content": {
                         "mod": "branch-pr"
                       }
+                    },
+                    {
+                      "id": "artifacts",
+                      "type": "block",
+                      "content": {
+                        "mod": "my-artifacts"
+                      }
                     }
                   ],
                   "active": "files"

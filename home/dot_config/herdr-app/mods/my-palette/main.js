@@ -105,6 +105,7 @@ const MOD_ENTRIES = [
   { name: "micro.show", args: {}, group: "Micro", title: "Focus Micro", words: "micro agent coordinator orchestrator", key: "micro.toggle" },
   { name: "my-sidebar.review", args: {}, group: "Review", title: "Review changes", words: "changes diff code review my-review panel" },
   { name: "my-sidebar.prs", args: {}, group: "Review", title: "Pull requests", words: "pr pull request github branch-pr checks merge" },
+  { name: "my-sidebar.artifacts", args: {}, group: "Review", title: "Artifacts", words: "artifacts claude docs pages agents space" },
 ];
 
 // The key bound to an entry: `name` or `name:value` in keys.json.

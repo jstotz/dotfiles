@@ -4,7 +4,7 @@
 // otherwise herdr-nvim's own cmd-e (its tree and nvim). And `review` (cmd-r):
 // opens the panel on the Changes tab with My Review holding the keyboard, or,
 // when it holds the keyboard already, hides the panel again. And `prs` (cmd-g):
-// the Branch PR tab, shown or hidden.
+// the Branch PR tab, shown or hidden; `artifacts` likewise for My Artifacts.
 import { h_flex } from "gpui-base";
 import { theme, run, props, layout, nextCommand } from "herdr";
 import { findNode } from "./find-node.js";
@@ -19,6 +19,7 @@ export class PanelToggle {
         else if (command === "editor") this.editor();
         else if (command === "review") await this.review(cx);
         else if (command === "prs") this.tab("pull-requests");
+        else if (command === "artifacts") this.tab("artifacts");
       }
     });
   }

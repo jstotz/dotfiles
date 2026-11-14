@@ -1,0 +1,66 @@
+import { expect, test } from 'bun:test';
+import { type Artifact, fromCall, fromName, lastJsonArray, merge, projectDir, record, writtenTitle } from '../home/dot_local/lib/herdr-artifacts/main';
+
+test('a published page is created, titled from its description or file', () => {
+  const hit = fromCall('Artifact', { file_path: '/tmp/x/metric-alert-triage.html', description: 'Triage of each alert' },
+    'Published /tmp/x/metric-alert-triage.html at https://claude.ai/artifact/PUtLM8 (Version 1)');
+  expect(hit).toEqual({ url: 'https://claude.ai/artifact/PUtLM8', created: true, title: null, description: 'Triage of each alert', name: 'metric-alert-triage' });
+});
+
+test('an artifact made from a type takes the new URL, not the type', () => {
+  const hit = fromCall('Artifact', { type_url: 'https://claude.ai/artifact/TYPE', title: 'Alert routing' },
+    'Created a new Artifact at https://claude.ai/artifact/NEW1 (version 1) from the Artifact type https://claude.ai/artifact/TYPE');
+  expect(hit?.url).toBe('https://claude.ai/artifact/NEW1');
+  expect(hit?.created).toBe(true);
+  expect(hit?.title).toBe('Alert routing');
+});
+
+test('republishing to a URL, comments and data are uses, not creations', () => {
+  expect(fromCall('Artifact', { url: 'https://claude.ai/artifact/A1', file_path: '/x/p.html' }, 'Published /x/p.html at https://claude.ai/artifact/A1')?.created).toBe(false);
+  expect(fromCall('ArtifactComments', { action: 'read', url: 'https://claude.ai/artifact/C1' }, '')).toEqual({ url: 'https://claude.ai/artifact/C1', created: false, title: null, description: null });
+  expect(fromCall('Artifact', { action: 'quickstart', intent: 'other' }, 'types…')).toBeNull();
+});
+
+test('Claude Docs: a new doc is created with its name; edits to one are uses', () => {
+  expect(fromCall('mcp__claude_ai_Claude_Docs__batch', { container: { kind: 'project', create: { name: 'Plan' } } }, 'made https://claude.ai/artifact/D1'))
+    .toEqual({ url: 'https://claude.ai/artifact/D1', created: true, title: 'Plan', description: 'Claude Doc' });
+  expect(fromCall('mcp__claude_ai_Claude_Docs__update', { container: { kind: 'project', id: 'D1' } }, '')?.url).toBe('https://claude.ai/code/artifact/D1');
+  expect(fromCall('mcp__claude_ai_Claude_Docs__read', { ref: { object: 'project', id: 'D2' } }, 'x\n# Rollout plan\nbody')?.title).toBe('Rollout plan');
+});
+
+test('calls fold into one entry per URL, keeping titles, times and sessions', () => {
+  const found = new Map<string, Artifact>();
+  record(found, { url: 'u', created: true, title: 'T', description: null }, '2026-01-02', 's1');
+  record(found, { url: 'u', created: false, title: null, description: 'D' }, '2026-01-05', 's2');
+  expect(found.get('u')).toMatchObject({ url: 'u', title: 'T', description: 'D', created: true, first: '2026-01-02', last: '2026-01-05', sessions: ['s1', 's2'] });
+  // A later title wins, whichever session file is read first.
+  record(found, { url: 'u', created: false, title: 'Older', description: null }, '2026-01-01', 's3');
+  record(found, { url: 'u', created: false, title: 'Newer', description: null }, '2026-01-09', 's4');
+  expect(found.get('u')?.title).toBe('Newer');
+});
+
+test('transcript folders follow Claude Code naming', () => {
+  expect(projectDir('/Users/me/worktrees/toretto/ca-epic')).toMatch(/projects\/-Users-me-worktrees-toretto-ca-epic$/);
+});
+
+test('the JSON array at the end of an answer is found past any prose', () => {
+  expect(lastJsonArray('Here you go:\n[{"url":"a","title":"T"}]')).toEqual([{ url: 'a', title: 'T' }]);
+  expect(lastJsonArray('no json here')).toBeNull();
+});
+
+test('a doc seen by its share link and by its id is one entry, under the share link', () => {
+  const a = (url: string, title: string | null, created: boolean, last: string, s: string): Artifact => ({ url, title, description: 'Claude Doc', created, first: last, last, sessions: [s] });
+  const out = merge([a('https://claude.ai/artifact/SLUG', 'Plan', true, '2026-01-01', 's1'), a('https://claude.ai/code/artifact/uuid-1', 'Plan', false, '2026-01-04', 's2'), a('https://claude.ai/code/artifact/uuid-2', 'Untitled', false, '2026-01-02', 's3')]);
+  expect(out.map((x) => x.url)).toEqual(['https://claude.ai/artifact/SLUG', 'https://claude.ai/code/artifact/uuid-2']);
+  expect(out[0]).toMatchObject({ created: true, last: '2026-01-04', sessions: ['s1', 's2'] });
+});
+
+test('a file name becomes a readable title', () => {
+  expect(fromName('metric-alert-triage')).toBe('Metric alert triage');
+});
+
+test('a page title comes from the HTML a session wrote or edited', () => {
+  expect(writtenTitle('Write', { file_path: '/t/p.html', content: '<html><head><title>Metric Alert Triage, Nov 3-9</title>' })).toBe('Metric Alert Triage, Nov 3-9');
+  expect(writtenTitle('Edit', { file_path: '/t/p.html', new_string: '<title>Renamed</title>' })).toBe('Renamed');
+  expect(writtenTitle('Write', { file_path: '/t/notes.md', content: '<title>x</title>' })).toBeNull();
+});
