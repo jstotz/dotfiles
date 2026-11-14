@@ -3,7 +3,8 @@
 // with the Changes tab showing, My Review opens its file in the tab's nvim;
 // otherwise herdr-nvim's own cmd-e (its tree and nvim). And `review` (cmd-r):
 // opens the panel on the Changes tab with My Review holding the keyboard, or,
-// when it holds the keyboard already, hides the panel again.
+// when it holds the keyboard already, hides the panel again. And `prs` (cmd-g):
+// the Branch PR tab, shown or hidden.
 import { h_flex } from "gpui-base";
 import { theme, run, props, layout, nextCommand } from "herdr";
 import { findNode } from "./find-node.js";
@@ -17,6 +18,7 @@ export class PanelToggle {
         if (command === "toggle-panel") this.toggle();
         else if (command === "editor") this.editor();
         else if (command === "review") await this.review(cx);
+        else if (command === "prs") this.tab("pull-requests");
       }
     });
   }
@@ -35,6 +37,15 @@ export class PanelToggle {
     const panel = this.panel(), stack = findNode(layout(), "panel-body");
     if (panel && !panel.hidden && stack?.active === "changes") run("my-review.edit");
     else run("mod.open", { name: "herdr-nvim" });
+  }
+
+  // A panel tab by its block id: shown, or hidden when it's already showing.
+  tab(id) {
+    const panel = this.panel(), stack = findNode(layout(), "panel-body");
+    if (!panel || !findNode(layout(), id)) return;
+    if (!panel.hidden && stack?.active === id) return run("layout.hide", { id: panel.id });
+    run("layout.select", { stack: "panel-body", child: id });
+    if (panel.hidden) run("layout.show", { id: panel.id });
   }
 
   async review(cx) {

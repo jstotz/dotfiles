@@ -62,7 +62,8 @@
     "cmd-o": "herdr-nvim.pick",
     "cmd-shift-e": "herdr-nvim.reveal",
     "cmd-k": "micro.toggle",
-    "cmd-r": "my-sidebar.review"
+    "cmd-r": "my-sidebar.review",
+    "cmd-g": "my-sidebar.prs"
   },
   "terminal": {
     "cmd-f": "terminal.search",
