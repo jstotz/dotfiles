@@ -50,19 +50,31 @@ import { fingerprints, loadMarks, saveMark } from "./viewed.js";
 import * as fs from "fs/promises";
 
 // One file's diff state; see withView.
-const VIEW = ["lines", "linesPath", "rows", "gaps", "index", "unfolded", "items", "sizes", "gutter", "diffWidth", "builtFull", "builtWidth"];
+const VIEW = ["lines", "linesPath", "rows", "gaps", "index", "unfolded", "items", "sizes", "gutter", "diffWidth", "builtFull", "builtWidth", "loadedPrint"];
 
-// This dotfiles copy: a focused pane with no folder of its own (a mod pane, such
-// as a preview) keeps the last place, so the review stays put.
+// Where to review: the focused terminal's folder. With no terminal of the shown
+// space focused (this panel itself, a preview, another mod), a terminal in the
+// shown space's active tab's folder,
+// else the last place in this space, else the space's folder. focused().cwd is
+// only trusted with a terminal: without one it can still name where you were
+// before switching spaces.
 let lastPlace = null;
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  if (pane && !pane.terminal && lastPlace?.space === space?.id) return lastPlace.where;
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  const where = { cwd: pane?.cwd || f?.cwd || space?.folder, on };
-  lastPlace = { space: space?.id, where };
-  return where;
+  const remote = (t) => (t?.includes("/") ? t.split("/")[0] : null);
+  // Focus counts only when it's a terminal in the space on screen: with this panel
+  // holding the keyboard, focused() can still describe the space you came from.
+  const tab = space?.tabs?.find((t) => t.active)?.id;
+  if (f?.terminal && f.space === space?.id) {
+    const pane = f.pane ? panes().find((p) => p.pane === f.pane) : null;
+    const where = { cwd: pane?.cwd || f.cwd || space?.folder, on: f.pane === null ? remote(f.terminal) : space?.machine ?? null };
+    lastPlace = { space: space?.id, where };
+    return where;
+  }
+  const inTab = panes().find((p) => p.tab === tab && p.terminal && p.cwd);
+  if (inTab) return (lastPlace = { space: space?.id, where: { cwd: inTab.cwd, on: space?.machine ?? null } }).where;
+  if (lastPlace && lastPlace.space === space?.id) return lastPlace.where;
+  return { cwd: space?.folder, on: space?.machine ?? null };
 }
 const key = () => JSON.stringify(location());
 const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
@@ -213,8 +225,12 @@ export default class Changes extends View {
   }
 
   refresh(cx) {
-    if (this.loading || this.busy) return;
+    // A refresh for the same place is already on its way; a new place starts its
+    // own at once, and the old one gives up at its next step (key() moved on).
+    if (this.busy || (this.loading && this.loadingFor === key())) return;
     const { cwd, on } = location(), context = key(), request = shared(OPEN);
+    const gen = (this.gen = (this.gen ?? 0) + 1);
+    this.loadingFor = context;
     // The request this refresh answers; render never starts another refresh
     // for the same id, so a repo whose git keeps failing is read once, not in a loop.
     this.tried = request?.id ?? this.tried;
@@ -317,13 +333,20 @@ export default class Changes extends View {
         if (this.open && !files.some((f) => f.path === this.open)) this.bindView(null);
         // The current file: kept, else the first expanded one.
         if (!this.open && files.length) this.bindView((files.find((f) => this.isExpanded(f.path)) ?? files[0]).path);
-        // Every expanded file's diff (the first 60).
+        // The list is in: show it, then load every expanded file's diff (the first
+        // 60) behind it, stopping when a newer refresh starts.
+        this.loading = false; cx.notify();
         for (const f of files.filter((f) => this.isExpanded(f.path)).slice(0, 60)) {
-          try { await this.load(f.path, context); }
+          if (gen !== this.gen || key() !== context) break;
+          // Unchanged since it was loaded (same diff fingerprint): keep it.
+          const print = this.prints?.[f.path];
+          if (print && this.withView(f.path, () => this.lines && this.loadedPrint === print)) continue;
+          try { await this.load(f.path, context); this.withView(f.path, () => { this.loadedPrint = print; }); }
           catch { if (key() === context) this.withView(f.path, () => this.setLines(["Cannot preview this diff (too large or unreadable)"], f.path)); }
+          cx.notify();
         }
       } catch (e) { if (key() === context) this.error = String(e); }
-      finally { this.loading = false; cx.notify(); }
+      finally { if (gen === this.gen) { this.loading = false; cx.notify(); } }
     });
   }
 
