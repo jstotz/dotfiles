@@ -4,7 +4,8 @@
     "enabled": true
   },
   "minimum_contrast": 1,
-  "font": "FiraCode Nerd Font Herdr",
+  "font": "FiraCode Nerd Font",
   "font_size": 12,
-  "theme": "catppuccin-mocha"
+  "theme": "catppuccin-mocha",
+  "font_weight": 400
 }
