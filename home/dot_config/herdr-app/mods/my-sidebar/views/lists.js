@@ -28,6 +28,7 @@ export class Lists {
     } catch {
       this.folds = {};
     }
+    if (!this.folds || typeof this.folds !== "object" || Array.isArray(this.folds)) this.folds = {};
   }
 
   // Rolled up: its tabs, agents and the spaces beneath it hidden. By default only a

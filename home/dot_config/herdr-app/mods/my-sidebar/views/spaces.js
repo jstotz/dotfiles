@@ -1,7 +1,7 @@
 // The spaces list: right-aligned branches, nested worktrees and a PR status line.
 // Repository facts follow each space's first terminal.
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import {
   agents,
   spaces,
@@ -58,6 +58,11 @@ function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// A space's name and its branch never shrink below this, so a short one ("api")
+// stays readable instead of turning into an ellipsis next to a long branch. Past
+// that they start from their text's width and give way in proportion.
+const SIDE_MIN = 48;
+
 export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
 
@@ -75,13 +80,15 @@ export class Spaces {
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // Space ID -> checkout key at the previous refresh.
-    this.watching = new Set(); // local repos' git folders
+    this.watching = new Map(); // local repos -> their pending folder watch
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
+    this.activeAt = -1; // the active space's row among the list's children, -1 when not drawn
     this.machines = [];
     this.folded = new Set();
     try {
@@ -94,6 +101,7 @@ export class Spaces {
     } catch {
       this.groupFolds = {};
     }
+    if (!this.groupFolds || typeof this.groupFolds !== "object" || Array.isArray(this.groupFolds)) this.groupFolds = {};
     spaceGroups.start(cx);
     this.refreshMachines(cx);
     cx.timer.every(15000, (cx) => this.refreshMachines(cx));
@@ -145,6 +153,7 @@ export class Spaces {
     const places = Object.create(null);
     for (const space of spaceList) places[space.id] = checkoutKey(space, paneList);
     const used = new Set(Object.values(places).filter((key) => JSON.parse(key)[1]));
+    this.forget(used);
     const due = new Set([...used].filter((key) => !(key in this.git)));
 
     this.addChangedBranches(due, now, spaceList, paneList, places);
@@ -244,14 +253,6 @@ export class Spaces {
         this.pending.clear();
         for (const key of keys) await this.check(key, cx);
       }
-      const used = new Set(
-        Object.values(this.git)
-          .filter(Boolean)
-          .map((g) => JSON.parse(g.repo))
-          .filter(([on]) => !on)
-          .map(([, repo]) => repo),
-      );
-      for (const repo of this.watching) if (!used.has(repo)) this.watching.delete(repo);
       this.refreshing = false;
       cx.notify();
     });
@@ -274,24 +275,45 @@ export class Spaces {
     }
   }
 
+  // Watches a local repo's git folder while some space shows it. `forget` cancels
+  // the watch of a repo no space shows any more, so it frees its slot at once.
   watch(repo, cx) {
     if (this.watching.has(repo)) return;
-    this.watching.add(repo);
+    let current = watchFolder(repo);
+    this.watching.set(repo, current);
     cx.spawn(async (cx) => {
       try {
-        while (this.watching.has(repo)) {
-          await watchFolder(repo);
+        for (;;) {
+          await current;
+          if (this.watching.get(repo) !== current) return;
           const mine = JSON.stringify([null, repo]);
-          if (this.watching.has(repo))
-            this.refreshGit(
-              Object.keys(this.git).filter((k) => this.git[k]?.repo === mine),
-              cx,
-            );
+          const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
+          if (!keys.length) break;
+          this.refreshGit(keys, cx);
+          current = watchFolder(repo);
+          this.watching.set(repo, current);
         }
       } catch {
-        this.watching.delete(repo);
+        /* The folder went away or the watch was cancelled. */
       }
+      if (this.watching.get(repo) === current) this.watching.delete(repo);
     });
+  }
+
+  // Drops what's known about places no space is at, and the watches of repos only they used.
+  forget(used) {
+    for (const k of Object.keys(this.git)) {
+      if (used.has(k)) continue;
+      delete this.git[k];
+      delete this.checked[k];
+      this.unsure.delete(k);
+    }
+    const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
+    for (const [repo, pending] of this.watching) {
+      if (repos.has(JSON.stringify([null, repo]))) continue;
+      this.watching.delete(repo);
+      pending.cancel?.();
+    }
   }
 
   // ── Space navigation and worktree/machine grouping ────────────────────────
@@ -507,21 +529,27 @@ export class Spaces {
         ...this.machines.map((m) => m.name),
       ]),
     ].sort();
+    // Where the active space's row lands among what this returns: the list scrolls by its
+    // direct children, so headers, group rows and the agents under a space count too.
+    this.activeAt = -1;
+    const out = [];
+    const add = (r) => {
+      if (!r.group && r.w.active) this.activeAt = out.length;
+      out.push(...draw(r));
+    };
     if (!remote.length) {
-      return this.machineLoading(null) && !rows.length
-        ? [this.loadingRow(null, t, collapsed)]
-        : rows.flatMap(draw);
+      if (this.machineLoading(null) && !rows.length) return [this.loadingRow(null, t, collapsed)];
+      rows.forEach(add);
+      return out;
     }
-    return [null, ...remote].flatMap((m) => {
-      const head = this.machineHeader(m, t, collapsed);
-      if (this.folded.has(m)) return [head];
+    for (const m of [null, ...remote]) {
+      out.push(this.machineHeader(m, t, collapsed));
+      if (this.folded.has(m)) continue;
       const mine = rows.filter((r) => ((r.group ? r.machine : r.w.machine) ?? null) === m);
-      if (mine.length) return [head, ...mine.flatMap(draw)];
-      const placeholder = this.machineLoading(m)
-        ? this.loadingRow(m, t, collapsed)
-        : this.newSpaceRow(m, t, collapsed);
-      return [head, placeholder];
-    });
+      if (mine.length) mine.forEach(add);
+      else out.push(this.machineLoading(m) ? this.loadingRow(m, t, collapsed) : this.newSpaceRow(m, t, collapsed));
+    }
+    return out;
   }
 
   machineLoading(m) {
@@ -630,8 +658,8 @@ export class Spaces {
     const branch = g?.branch === "(detached)" ? "detached" : (g?.branch ?? "detached");
     const shown = g && !USUAL_BRANCHES.has(branch) && branch !== name;
     return div()
-      .flex_1()
-      .min_w(0)
+      .flex_auto()
+      .min_w(shown ? SIDE_MIN : 0)
       .truncate()
       .text_size(TEXT.caption)
       .text_color(t.dim)
@@ -855,7 +883,7 @@ export class Spaces {
       .when(!worktree, (el) => el.child(this.avatar(w, t)))
       .when(pinned, (el) => el.child(Icon("pin", 12).text_color(t.dim).tooltip("Pinned in its group")))
       .child(
-        div().min_w(0).max_w(150).flex_shrink(1).truncate().tooltip(w.name).text_color(t.foreground).child(w.name),
+        div().flex_initial().min_w(SIDE_MIN).truncate().tooltip(w.name).text_color(t.foreground).child(w.name),
       )
       .child(this.branchName(g, w.name, t))
       .child(this.gitTail(g, w.active, t, w));
@@ -964,6 +992,17 @@ export class Spaces {
   }
 
   body(t, collapsed) {
+    const above = this.above?.() ?? [];
+    const list = this.grouped(t, collapsed);
+    // Bring the active space into view when it, or its place in the list, changes; a
+    // row already in view stays put (from Herdr 0.1.16's spaces mod).
+    const at = this.activeAt >= 0 ? above.length + this.activeAt : -1;
+    const active = spaces().find((s) => s.active)?.id;
+    if (active !== this.revealed || at !== this.revealedAt) {
+      this.revealed = active;
+      this.revealedAt = at;
+      if (at >= 0) this.scroll.scroll_to_item(at);
+    }
     return v_flex()
       .id("spaces-list")
       .flex_1()
@@ -972,11 +1011,19 @@ export class Spaces {
       .pb(14)
       .overflow_y_scrollbar()
       .mode("always")
+      .track_scroll(this.scroll)
+      // A block above growing, or the window resizing, shrinks the list and can push the active space out.
+      .on_size_change((_size, cx) => {
+        if (this.revealedAt >= 0) {
+          this.scroll.scroll_to_item(this.revealedAt);
+          cx.notify();
+        }
+      })
       .on_mouse_up("left", (_e, cx) => {
         this.pressed = null;
         cx.notify();
       })
-      .children(this.above?.() ?? [])
-      .children(this.grouped(t, collapsed));
+      .children(above)
+      .children(list);
   }
 }

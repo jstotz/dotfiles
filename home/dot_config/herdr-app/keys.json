@@ -63,9 +63,11 @@
     "cmd-shift-e": "my-files.reveal",
     "cmd-k": "micro.toggle",
     "cmd-r": "my-sidebar.review",
-    "cmd-g": "my-sidebar.prs"
+    "cmd-g": "my-sidebar.prs",
+    "cmd-m": "window.minimize"
   },
   "terminal": {
+    "cmd-a": "terminal.select_all",
     "cmd-f": "terminal.search",
     "cmd-c": "terminal.copy",
     "cmd-v": "terminal.paste",
