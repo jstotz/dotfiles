@@ -110,6 +110,7 @@ export class Lists {
     this.spaces.trailing = null;
     this.spaces.leading = null;
     this.spaces.rolledUp = null;
+    this.spaces.opened = null;
     this.spaces.statusIcon = (status) => this.agents.status(t, { status }, true);
     // The rail has no room for tabs: both lists, as numbers.
     if (!this.spaces.settings.combined || collapsed)
@@ -154,6 +155,8 @@ export class Lists {
     // A space with anything beneath it folds; folded, it shows its agents' state.
     const folded = (w) => this.isFolded(w, itemsOf(w), this.spaces.kidCount(w));
     this.spaces.rolledUp = folded;
+    // Whether rows hang beneath a space: a wrapped one draws its chevron's line down to them.
+    this.spaces.opened = (w) => !folded(w) && (itemsOf(w).length > 0 || this.spaces.kidCount(w) > 0);
     this.spaces.trailing = (w) => {
       const items = itemsOf(w);
       const kids = this.spaces.kidCount(w);

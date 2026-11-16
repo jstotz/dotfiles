@@ -100,11 +100,8 @@ export function annotate(prs, spaceOf, jobs, checkouts) {
 /** The tab's indicator: requested PRs with no space and none being made. */
 export const waiting = (list) => list.filter((r) => r.section === "requested" && !r.space && !r.job).length;
 
-/** The new space's name: "#12 Title", short enough for the sidebar. */
-export function spaceName(pr, max = 48) {
-  const name = `#${pr.number} ${pr.title}`.trim();
-  return name.length > max ? `${name.slice(0, max - 1).trimEnd()}…` : name;
-}
+/** The new space's name: "#12 Title", whole (the sidebar wraps a long name). */
+export const spaceName = (pr) => `#${pr.number} ${pr.title}`.trim();
 
 /** The prompt template with {{url}}, {{repository}}, {{number}}, {{title}}, {{author}} and {{branch}} filled in. */
 export function fillPrompt(template, pr) {

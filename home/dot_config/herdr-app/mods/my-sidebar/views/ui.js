@@ -111,7 +111,7 @@ export function Rail(kind, mid = 13) {
     .self_stretch()
     .when(kind === "│" || kind === "├", (el) => el.child(line().bottom(0).border_l(1.5)))
     .when(kind === "├" || kind === "└", (el) =>
-      el.child(line().h(mid).w(5).border_l(1.5).border_b(1.5).rounded_bl(6)),
+      el.child(line().h(mid).w(5).border_l(0.5).border_b(0.5).rounded_bl(6)),
     );
 }
 

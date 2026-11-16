@@ -33,6 +33,7 @@ import { READY_KEY, prsDone, warnings } from "../git/ready.js";
 import { REVIEWS_KEY, prId, annotate } from "../git/reviews.js";
 import { ReviewRequests, reviewJobs, runReviewSpaces } from "../git/review-spaces.js";
 import { confirmArchive } from "./space-menu.js";
+import { textWidth, fitsBeside } from "./fit.js";
 
 const USUAL_BRANCHES = new Set(["main", "master"]);
 const rowHeight = ({ rails }) => (rails.length ? 26 : 28);
@@ -73,10 +74,13 @@ function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
-// A space's name and its branch never shrink below this, so a short one ("api")
-// stays readable instead of turning into an ellipsis next to a long branch. Past
-// that they start from their text's width and give way in proportion.
+// The room a branch keeps beside a name on one line. A name never shrinks: one that
+// wouldn't fit beside this much branch (and the PR) wraps over more lines, and the
+// branch and PR go beneath it. The branch takes what's left, truncated.
 const SIDE_MIN = 48;
+// A wrapped name's lines: the text's line height, and the box its icons sit in so they
+// line up with the first line.
+const NAME_LINE = 18;
 
 export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
@@ -672,12 +676,17 @@ export class Spaces {
   // The right end of a name row: the branch unless it's the usual one or repeats the
   // name, and on the selected space how far it is from its remote.
   // The branch, quietly beside the name. main, master and the space's own name go without saying.
-  branchName(g, name, t) {
+  shownBranch(g, name) {
     const branch = g?.branch === "(detached)" ? "detached" : (g?.branch ?? "detached");
-    const shown = g && !USUAL_BRANCHES.has(branch) && branch !== name;
+    return g && !USUAL_BRANCHES.has(branch) && branch !== name ? branch : null;
+  }
+
+  branchName(g, name, t) {
+    const branch = this.shownBranch(g, name);
+    const shown = Boolean(branch);
     return div()
-      .flex_auto()
-      .min_w(shown ? SIDE_MIN : 0)
+      .flex_1()
+      .min_w(0)
       .truncate()
       .text_size(TEXT.caption)
       .text_color(t.dim)
@@ -803,7 +812,7 @@ export class Spaces {
 
   // At the right: the checkout's pull request, and ahead/behind on the selected space.
   // `trailing`, set by the lists view, adds a folded space's status.
-  gitTail(g, active, t, w) {
+  gitTail(g, active, t, w, withTrailing = true) {
     if (w && isArchiving(w.id))
       return h_flex()
         .flex_none()
@@ -815,7 +824,7 @@ export class Spaces {
         .child(Icon("spinner", 12).text_color(t.muted).spin(900));
     const ready = w && this.ready?.get(w.id);
     const pr = ready ? this.readyBadge(w, ready, t) : w ? this.prBadge(w, t) : null;
-    const trailing = w ? (this.trailing?.(w) ?? []) : [];
+    const trailing = w && withTrailing ? (this.trailing?.(w) ?? []) : [];
     return h_flex()
       .flex_none()
       .gap(5)
@@ -937,11 +946,13 @@ export class Spaces {
     const hasPRLine = Boolean(status?.error);
     // One row is lit: under the lists view, the focused agent beneath takes it.
     const lit = w.active && !this.quiet?.(w);
+    const wrapped = this.wraps(r);
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(rowHeight({ rails }) + (hasPRLine ? 22 : 0))
+      .when(!wrapped, (el) => el.h(rowHeight({ rails }) + (hasPRLine ? 22 : 0)))
+      .when(wrapped, (el) => el.min_h(rowHeight({ rails })).py(5))
       .flex_none()
       .justify_center()
       .rounded(6)
@@ -950,13 +961,36 @@ export class Spaces {
       .when(this.pressed === i && this.over !== i, (el) => el.opacity(0.5))
       .when(isArchiving(w.id), (el) => el.opacity(0.4))
       .on_mouse_down("right", () => this.menu(w))
-      .child(this.rowTitle(r, t))
-      .when(hasPRLine, (el) => el.child(this.prLine(w, t, rails.length > 0)));
+      .child(wrapped ? this.wrappedTitle(r, t) : this.rowTitle(r, t))
+      .when(hasPRLine, (el) => el.child(this.prLine(w, t, rails.length > 0)))
+      // Open beneath a wrapped name, the line from its chevron (centred at the row's 8px
+      // padding plus half its 15px width, where the rows beneath draw their rails) runs
+      // down past the extra lines to them.
+      .when(wrapped && Boolean(this.opened?.(w)), (el) =>
+        el.child(
+          div()
+            .absolute()
+            .left(15)
+            .top(5 + NAME_LINE)
+            .bottom(0)
+            .border_l(1.5)
+            .border_color(t.input),
+        ),
+      );
     if (this.pressed !== null && this.over === i && this.pressed !== i)
       row.child(this.dropLine(i, t));
     const dragged = this.withDragging(row, w, i);
     // Nested under the lists view, a row hangs from its main space's or group's line.
     if (!(rails.length && this.under)) return dragged;
+    // A wrapped row's height comes from its text, which flex stretching doesn't wait
+    // for: its rails would stop a line down. Pinned to its top and bottom, they reach.
+    if (wrapped)
+      return div()
+        .relative()
+        .w_full()
+        .min_w(0)
+        .child(dragged.ml(20 * rails.length))
+        .children(rails.map((k, n) => Rail(k, 13).absolute().top(0).bottom(0).left(20 * n)));
     return h_flex()
       .w_full()
       .min_w(0)
@@ -1003,6 +1037,95 @@ export class Spaces {
       });
   }
 
+  // How far in a row's name starts: its tree indent, fold control, icon and pin.
+  nameIndent(r) {
+    const indent = r.rails.length > 0 && !this.under ? 22 * r.rails.length : 0;
+    return indent + this.iconsWidth(r) + 7;
+  }
+
+  // The fold control, icon and pin in front of a name, gaps between them included.
+  iconsWidth({ w, worktree }) {
+    const fold = this.leading ? 15 - 4 + 7 : 0;
+    return fold + (worktree ? 13 : 18) + (spaceGroups.isPinned(w.id) ? 7 + 12 : 0);
+  }
+
+  // Whether the name is too long for one line beside the branch and PR: then it wraps
+  // in full, and the branch and PR go on a line beneath it (wrappedTitle).
+  wraps(r) {
+    const { w, g, rails } = r;
+    if (!this.width) return false;
+    // The list's padding and scrollbar, the row's padding, and rails drawn outside it.
+    const outside = 16 + 10 + 16 + (rails.length && this.under ? 20 * rails.length : 0);
+    const room = this.width - outside - this.nameIndent(r);
+    const pr = !isArchiving(w.id) && this.checkoutPRs(w)[0];
+    const beside =
+      (this.shownBranch(g, w.name) ? SIDE_MIN + 7 : 0) +
+      (isArchiving(w.id) ? 80 : 0) +
+      (pr ? 13 + 3 + textWidth(`#${pr.number} ✓`, TEXT.caption) + 7 : 0) +
+      (this.trailing?.(w)?.length ? 17 : 0) +
+      (w.active && g?.ahead > 0 ? 34 : 0) +
+      (w.active && g?.behind > 0 ? 34 : 0);
+    return !fitsBeside(w.name, TEXT.body, room, beside);
+  }
+
+  // A long name in full over as many lines as it takes, with the folded status at its
+  // right; the branch, PR and ahead/behind beneath it, lined up with the name.
+  wrappedTitle(r, t) {
+    const { w, g, rails, worktree } = r;
+    const pinned = spaceGroups.isPinned(w.id);
+    const trailing = this.trailing?.(w) ?? [];
+    const branch = this.shownBranch(g, w.name);
+    const tail = this.gitTail(g, w.active, t, w, false);
+    return v_flex()
+      .w_full()
+      .min_w(0)
+      .gap(2)
+      .child(
+        h_flex()
+          .w_full()
+          .min_w(0)
+          .gap(7)
+          .items_start()
+          .when(rails.length > 0 && !this.under, (el) => el.pl(22 * rails.length))
+          // Sized explicitly: beside wrapping text, flex layout squeezed it to nothing.
+          .child(
+            h_flex()
+              .h(NAME_LINE)
+              .w(this.iconsWidth(r))
+              .min_w(this.iconsWidth(r))
+              .flex_none()
+              .gap(7)
+              .items_center()
+              .children(this.leading?.(w) ?? [])
+              .when(worktree, (el) => el.child(Icon("branch", 13).text_color(t.dim)))
+              .when(!worktree, (el) => el.child(this.avatar(w, t)))
+              .when(pinned, (el) => el.child(Icon("pin", 12).text_color(t.dim).tooltip("Pinned in its group"))),
+          )
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .whitespace_normal()
+              .line_height(`${NAME_LINE}px`)
+              .text_color(t.foreground)
+              .child(w.name),
+          )
+          .when(trailing.length > 0, (el) =>
+            el.child(h_flex().h(NAME_LINE).flex_none().gap(5).items_center().children(trailing)),
+          ),
+      )
+      .child(
+        h_flex()
+          .w_full()
+          .min_w(0)
+          .gap(7)
+          .items_center()
+          .pl(this.nameIndent(r))
+          .child(this.branchName(g, w.name, t))
+          .child(tail),
+      );
+  }
+
   rowTitle({ w, g, rails, worktree }, t) {
     const pinned = spaceGroups.isPinned(w.id);
     // Deep rows are narrow: the name and branch give way so the PR and fold stay in view.
@@ -1017,9 +1140,8 @@ export class Spaces {
       .when(worktree, (el) => el.child(Icon("branch", 13).text_color(t.dim)))
       .when(!worktree, (el) => el.child(this.avatar(w, t)))
       .when(pinned, (el) => el.child(Icon("pin", 12).text_color(t.dim).tooltip("Pinned in its group")))
-      .child(
-        div().flex_initial().min_w(SIDE_MIN).truncate().tooltip(w.name).text_color(t.foreground).child(w.name),
-      )
+      // Whole: a name that wouldn't fit beside the branch's minimum wraps instead (wraps).
+      .child(div().flex_none().text_color(t.foreground).child(w.name))
       .child(this.branchName(g, w.name, t))
       .child(this.gitTail(g, w.active, t, w));
   }

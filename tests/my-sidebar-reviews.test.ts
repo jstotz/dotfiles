@@ -81,11 +81,9 @@ test('gives each PR its space, its job, or where to make its worktree', () => {
   expect(waiting(list)).toBe(2);
 });
 
-test('names spaces after the PR, cut short', () => {
+test('names spaces after the whole PR title', () => {
   expect(spaceName({ number: 12, title: 'Fix it' })).toBe('#12 Fix it');
-  const long = spaceName({ number: 12, title: 'x'.repeat(80) });
-  expect(long.length).toBe(48);
-  expect(long.endsWith('…')).toBe(true);
+  expect(spaceName({ number: 12, title: 'x'.repeat(80) })).toBe(`#12 ${'x'.repeat(80)}`);
 });
 
 test('fills the prompt, leaving unknown placeholders alone', () => {
