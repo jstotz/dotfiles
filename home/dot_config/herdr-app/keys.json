@@ -64,6 +64,7 @@
     "cmd-k": "micro.toggle",
     "cmd-r": "my-sidebar.review",
     "cmd-g": "my-sidebar.prs",
+    "cmd-shift-r": "mod.open:revive",
     "cmd-m": "window.minimize"
   },
   "terminal": {
