@@ -20,7 +20,9 @@
 // (remembered in shared "my-review.full"), so the whole file scrolls.
 // Keys: "my-review.submit", "my-review.ask" (about the whole
 // diff), "my-review.clear" (drops the draft comments), "my-review.full"
-// (folds or unfolds the unchanged lines), "my-review.next" / "my-review.prev"
+// (folds or unfolds the unchanged lines), "my-review.files" (f: just the
+// list of changed files, no diffs; remembered in shared "my-review.files"; a
+// click on a file there goes back to the diffs at that file), "my-review.next" / "my-review.prev"
 // (files; j/k with the panel focused), "my-review.viewed" (v), "my-review.edit"
 // (e: the file in the tab's nvim, through herdr-nvim), "my-review.focus" /
 // "my-review.toggle-focus" (cmd-r, through my-sidebar's review); in the send
@@ -84,7 +86,7 @@ const NONE = "#00000000", SENT = "my-review.sent", DRAFTS = "my-review.drafts", 
 // "commit:<sha>" for a picked commit: the id keys the remembered scope and the drafts.
 const SCOPES = ["work", "last", "branch"];
 const LOG_SIZE = 100;
-const OPEN = "my-review.open", OPEN_TTL = 30_000, FULL = "my-review.full";
+const OPEN = "my-review.open", OPEN_TTL = 30_000, FULL = "my-review.full", FILES_ONLY = "my-review.files";
 // Diff lines shown at most; with the unchanged lines filled in, file lines at
 // most (a bigger file shows its hunks only). A fold this short is just shown.
 const DIFF_LINES = 1500, FILE_LINES = 30000, FILE_BYTES = 2_000_000, SHORT_GAP = 2;
@@ -199,6 +201,7 @@ export default class Changes extends View {
         else if (c === "clear") this.setComments([], cx);
         else if (c === "scope") this.cycleScope(cx);
         else if (c === "full") this.toggleFull(cx);
+        else if (c === "files") this.toggleFilesOnly(cx);
         else if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1, cx);
         else if (c === "viewed" && this.open) this.toggleViewed(this.open, cx);
         else if (c === "edit") this.editFile(this.open, cx);
@@ -473,7 +476,10 @@ export default class Changes extends View {
     if (path === this.open) return;
     this.storeView(); this.bindView(path);
   }
+  // In the files-only list nothing is expanded; the choices made by hand are kept
+  // for when the diffs come back.
   isExpanded(path) {
+    if (this.filesOnly()) return false;
     return this.toggled.has(path) ? this.toggled.get(path) : this.viewedState(path) !== "viewed";
   }
   // Collapsing a card you're partway through (its header pinned) scrolls back to
@@ -483,7 +489,9 @@ export default class Changes extends View {
     if (b && b.top < (this.scrollY ?? 0)) this.scrollTo = path;
   }
   // Expand a file if needed and make it current, loading its diff the first time.
+  // In the files-only list it just selects the file's row.
   focusAndShow(path, cx) {
+    if (this.filesOnly()) { this.scrollTo = path; this.focusFile(path); return; }
     if (!this.isExpanded(path)) this.toggled.set(path, true);
     this.scrollTo = path;
     this.focusFile(path);
@@ -569,7 +577,7 @@ export default class Changes extends View {
     if (inside) kids.push(this.cardHead(inside, t, perFile, focus, pinY, true).shadow_md());
     // The comment box floats over the top right of the list (a strip under it on a narrow panel).
     if (this.composer && !this.narrow()) kids.push(this.withView(this.composer.path, () => this.box(t, this.target(), false)));
-    if (focus && n === 0 && !this.composer && this.rows.length) kids.push(div().absolute().bottom(6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim"));
+    if (focus && n === 0 && !this.composer && this.rows.length && !this.filesOnly()) kids.push(div().absolute().bottom(6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim · f file list"));
     // The scrollbar: drag the thumb, or press the track to jump there and keep dragging.
     // Moves and the release are taken by the whole list, so the drag doesn't stop when
     // the pointer drifts off the thin track; leaving the list ends it.
@@ -616,7 +624,7 @@ export default class Changes extends View {
     // expands it again.
     if (!viewed) this.keepPlace(path);
     this.toggled.delete(path);
-    if (viewed) this.ensureLoaded(path, cx);
+    if (viewed && !this.filesOnly()) this.ensureLoaded(path, cx);
     cx.spawn(async (cx) => {
       try { this.marks = await saveMark(key, path, viewed ? null : print, listed); }
       catch (e) { this.note_ = `Couldn't save the viewed mark: ${e.message ?? e}`; }
@@ -770,6 +778,20 @@ export default class Changes extends View {
   toggleFull(cx) {
     setShared(FULL, !this.full());
     for (const p of new Set([...this.views.keys(), this.open].filter(Boolean))) this.withView(p, () => { this.unfolded = new Set(); this.rebuild(); });
+    cx.notify();
+  }
+  // Just the changed files, or their diffs. `at`: back to the diffs with that
+  // file expanded and scrolled to.
+  filesOnly() { return shared(FILES_ONLY) === true; }
+  toggleFilesOnly(cx, at = null) {
+    const on = !this.filesOnly();
+    setShared(FILES_ONLY, on);
+    if (!on) {
+      if (at) { this.toggled.set(at, true); this.focusFile(at); }
+      // The diffs skipped while only the list showed load on the next render.
+      this.scrollTo = at ?? this.open;
+    } else this.scrollTo = this.open;
+    this.note_ = null;
     cx.notify();
   }
   unfold(g, cx) { this.unfolded.add(g); this.rebuild(); cx.notify(); }
@@ -1077,6 +1099,10 @@ export default class Changes extends View {
     if (size !== this.fontSize) { this.fontSize = size; this.row = rowOf(size); for (const p of new Set([...this.views.keys(), this.open].filter(Boolean))) this.withView(p, () => this.measure()); }
     // "Full file" may have been switched in another copy of the panel.
     else if (this.full() !== this.builtFull) this.rebuild();
+    // Files only switched off (here or in another copy): load the diffs it skipped.
+    const filesOnly = this.filesOnly();
+    if (this.wasFilesOnly && !filesOnly) for (const f of this.files.filter((f) => this.isExpanded(f.path)).slice(0, 60)) this.ensureLoaded(f.path, cx);
+    this.wasFilesOnly = filesOnly;
     // The dialog reports a sent review through a shared key; the draft goes.
     const sentAt = shared(SENT);
     if (this.submitting && typeof sentAt === "number" && sentAt >= this.submitting) { this.submitting = null; cx.timer.after(1, (cx) => this.setComments([], cx)); }
@@ -1097,9 +1123,10 @@ export default class Changes extends View {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
         else if (e.key === "escape" && this.composer) { this.closeComposer(cx); cx.stop_propagation(); }
         else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control) && this.composer) { this.addComment(cx); cx.stop_propagation(); }
-        // Moving through the files (viewed.js): j/k next and previous, v viewed. Not while typing.
-        else if (!this.typing && !this.composer && !e.modifiers?.platform && !e.modifiers?.control && !e.modifiers?.alt && ["j", "k", "v", "e"].includes(e.key)) {
+        // Moving through the files (viewed.js): j/k next and previous, v viewed, f files only. Not while typing.
+        else if (!this.typing && !this.composer && !e.modifiers?.platform && !e.modifiers?.control && !e.modifiers?.alt && ["j", "k", "v", "e", "f"].includes(e.key)) {
           if (e.key === "e") this.editFile(this.open, cx);
+          else if (e.key === "f") this.toggleFilesOnly(cx);
           else if (e.key === "v") { if (this.open) this.toggleViewed(this.open, cx); } else this.step(e.key === "j" ? 1 : -1, cx);
           cx.stop_propagation();
         }
@@ -1111,7 +1138,11 @@ export default class Changes extends View {
         .when(Boolean(this.root) && this.hasHead, (e) => e.child(this.scopePicker(t)))
         .child(div().flex_1())
         // Full file: the icon shows what a click does (unfold when folded, fold when the whole file shows).
-        .when(this.gaps?.length > 0, (e) => e.child(div().id("full-file").size(24).flex().items_center().justify_center().rounded(6).border_1().border_color(this.full() ? t.accent : t.border).bg(this.full() ? t.accent + "22" : NONE).text_color(this.full() ? t.accent : t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        // Files only: the list of changed files, or their diffs.
+        .when(this.files.length > 0, (e) => e.child(div().id("files-only").size(24).flex().items_center().justify_center().rounded(6).border_1().border_color(this.filesOnly() ? t.accent : t.border).bg(this.filesOnly() ? t.accent + "22" : NONE).text_color(this.filesOnly() ? t.accent : t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(this.filesOnly() ? "Show the diffs (f)" : "Show just the changed files (f)").on_click((_e, cx) => this.toggleFilesOnly(cx))
+          .child(svg("mods/my-review/list.svg").size(13))))
+        .when(this.gaps?.length > 0 && !this.filesOnly(), (e) => e.child(div().id("full-file").size(24).flex().items_center().justify_center().rounded(6).border_1().border_color(this.full() ? t.accent : t.border).bg(this.full() ? t.accent + "22" : NONE).text_color(this.full() ? t.accent : t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip(this.full() ? "Fold the unchanged lines" : "Show the whole file").on_click((_e, cx) => this.toggleFull(cx))
           .child(svg(this.full() ? "mods/my-review/fold-vertical.svg" : "mods/my-review/unfold-vertical.svg").size(13))))
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
@@ -1129,7 +1160,9 @@ export default class Changes extends View {
   }
 
   // A click on a file's row: expand or collapse it, and make it current.
+  // In the files-only list: back to the diffs at that file.
   pick(path, cx) {
+    if (this.filesOnly()) { this.toggleFilesOnly(cx, path); return; }
     const open = !this.isExpanded(path);
     if (!open) this.keepPlace(path);
     this.toggled.set(path, open); this.note_ = null;
