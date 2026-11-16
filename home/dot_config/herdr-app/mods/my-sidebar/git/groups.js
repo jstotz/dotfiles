@@ -13,6 +13,8 @@ import * as fs from "fs/promises";
 export const DEFAULT_GROUP = "default";
 const folder = () => `${appHome()}/space-groups`;
 const file = () => `${folder()}/groups.json`;
+// How often a loop rereads the file even without a folder change.
+const RECHECK_MS = 5000;
 
 function parse(text) {
   let data = {};
@@ -48,23 +50,32 @@ export class SpaceGroups {
   constructor() {
     this.groups = [];
     this.parents = {};
-    this.text = null;
+    this.text = undefined; // never read: the first reload always applies
   }
 
-  // Reads the file, then rereads it whenever its folder changes.
+  // Reads the file, then rereads it whenever its folder changes, until this copy
+  // closes. Every copy runs its own loop: the store is shared by the module, but a
+  // copy's tasks end with it, so a loop started once by whichever copy came first
+  // (a popup menu, say) would stop watching for everyone when that copy closed.
+  //
+  // Each turn arms the watch before reading, so a write landing between a wake-up
+  // and the next watch (herdr-space-group's .tmp then rename) is still read. The
+  // recheck covers a watch Herdr reclaimed for another folder, or no folder yet.
   start(cx) {
-    if (this.started) return;
-    this.started = true;
     cx.spawn(async (cx) => {
-      await this.reload(cx);
       for (;;) {
+        let watch = null;
         try {
-          await watchFolder(folder());
+          watch = watchFolder(folder());
         } catch {
-          // No folder yet: nothing to watch until the first group is made.
-          await new Promise((resolve) => cx.timer.after(5000, resolve));
+          // No folder yet: the recheck finds the first group made.
         }
+        const woke = watch ? watch.then(() => true, () => false) : Promise.resolve(false);
         await this.reload(cx);
+        const recheck = new Promise((resolve) => cx.timer.after(RECHECK_MS, () => resolve(true)));
+        // A rejected watch (no folder) waits for the recheck rather than spinning.
+        if (!(await Promise.race([woke, recheck]))) await recheck;
+        watch?.cancel();
       }
     });
   }
@@ -74,6 +85,8 @@ export class SpaceGroups {
     if (text === this.text) return;
     this.text = text;
     ({ groups: this.groups, parents: this.parents } = parse(text));
+    // Another copy (a menu) may have read it first: a shared change redraws them all.
+    setShared("my-sidebar.groups-rev", (shared("my-sidebar.groups-rev") ?? 0) + 1);
     cx?.notify();
   }
 
