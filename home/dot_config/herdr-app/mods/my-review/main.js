@@ -501,6 +501,11 @@ export default class Changes extends View {
   // --- The list draws itself: one scroll position (scrollY, and scrollX for long
   // lines), only what's on screen, and the header of the card you're scrolling
   // through pinned to the top until the card ends, as on GitHub.
+  // TODO: revisit once herdrdev/herdr-app#828 (or #944) lands. Mods can't yet read a
+  // native list's scroll offset, which the sliding pinned header needs, so this list
+  // scrolls itself and draws its own scrollbar (see viewport()). With that API it
+  // could be a v_virtual_list with Scrollbar.vertical and the hand-rolled bar could go;
+  // the shared horizontal scrollX would still need its own answer.
   layout() {
     const HEAD = 34, GAP = 4, ROW = 28, blocks = [];
     let y = GAP;
@@ -565,13 +570,33 @@ export default class Changes extends View {
     // The comment box floats over the top right of the list (a strip under it on a narrow panel).
     if (this.composer && !this.narrow()) kids.push(this.withView(this.composer.path, () => this.box(t, this.target(), false)));
     if (focus && n === 0 && !this.composer && this.rows.length) kids.push(div().absolute().bottom(6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim"));
-    if (total > H) kids.push(div().absolute().right(1).w(4).rounded(2).bg(t.dim + "66").top((sy / total) * H).h(Math.max(24, (H / total) * H)));
+    // The scrollbar: drag the thumb, or press the track to jump there and keep dragging.
+    // Moves and the release are taken by the whole list, so the drag doesn't stop when
+    // the pointer drifts off the thin track; leaving the list ends it.
+    const span = Math.max(0, total - H), th = Math.min(H, Math.max(24, (H / total) * H)), room = Math.max(1, H - th);
+    const thumbTop = span ? (sy / span) * room : 0, dragging = Boolean(this.barDrag);
+    const track = total > H && div().id("changes-scrollbar").absolute().top(0).bottom(0).right(0).w(10)
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        const y = e.local_position?.y;
+        if (y !== undefined && (y < thumbTop || y > thumbTop + th)) this.scrollY = Math.min(span, Math.max(0, ((y - th / 2) / room) * span));
+        this.barDrag = { y: e.position.y, sy: this.scrollY, per: span / room };
+        cx.notify();
+      })
+      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(div().absolute().right(1).w(dragging ? 6 : 4).rounded(3).bg(t.dim + (dragging ? "aa" : "66")).hover((s) => s.bg(t.dim + "aa")).top(thumbTop).h(th));
+    const endDrag = (cx) => { if (this.barDrag) { this.barDrag = null; cx.notify(); } };
     return div().id("changes-scroll").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => { if (this.viewH !== size.height) { this.viewH = size.height; cx.notify(); } })
       .on_scroll_wheel((e, cx) => { this.scrollY = (this.scrollY ?? 0) - (e.delta?.y ?? 0); this.scrollX = (this.scrollX ?? 0) - (e.delta?.x ?? 0); cx.notify(); })
+      .on_mouse_move((e, cx) => { const d = this.barDrag; if (!d) return; this.scrollY = d.sy + (e.position.y - d.y) * d.per; cx.notify(); })
+      .on_mouse_up("left", (_e, cx) => endDrag(cx))
+      .on_hover((over, cx) => { if (!over) endDrag(cx); })
       .children(kids)
       .when(!this.files.length, (e) => e.child(empty))
-      .when(this.files.length > 0 && this.files.every((f) => this.viewedState(f.path) === "viewed"), (e) => e.child(div().absolute().top(blocks.at(-1).bottom - sy + 8).px(14).text_color(t.dim).child(`All ${this.files.length} files viewed`)));
+      .when(this.files.length > 0 && this.files.every((f) => this.viewedState(f.path) === "viewed"), (e) => e.child(div().absolute().top(blocks.at(-1).bottom - sy + 8).px(14).text_color(t.dim).child(`All ${this.files.length} files viewed`)))
+      .when(Boolean(track), (e) => e.child(track));
   }
   // The next (+1) or previous (-1) file in the list, from the shown one.
   step(by, cx) {
