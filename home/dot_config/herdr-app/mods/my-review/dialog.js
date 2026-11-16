@@ -19,6 +19,18 @@ const where = (space) => space?.machine ? `on ${space.machine}` : "on this machi
 
 const DOT = { working: "working", blocked: "blocked", done: "done", idle: "idle" };
 
+// A tab's title as Herdr's tab bar shows it (the sidebar's rule): an unnamed tab, or one
+// named only after its program, shows the agent's live terminal title when that says
+// something; otherwise the tab's name. The glyph strip keeps a leading bracket or quote.
+const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+function tabTitle(a) {
+  const tab = spaces().flatMap((s) => s.tabs ?? []).find((x) => x.id === a.tab);
+  const prog = a.program?.name, live = clean(a.title);
+  const path = /^[~/]|^[A-Za-z]:\\/.test((a.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling = live && live !== a.address && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== a.program?.key;
+  return (a.tab_name === prog || !tab?.named) && telling ? live : a.tab_name;
+}
+
 export class Dialog {
   init(_props, cx) {
     const p = props() ?? {};
@@ -113,7 +125,7 @@ export class Dialog {
     // The target as a select-looking box; with a chevron when there is a list to open.
     const agentBox = (a, opens) => h_flex().id("to-box").h(28).px(9).gap(7).items_center().rounded(7).border_1().border_color(this.choosing ? t.accent : t.input).bg(t.raised)
       .when(opens, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
-      .child(dot(a)).child(div().text_size(12).child(`${name(a)} · ${a.tab_name}`)).child(div().text_size(10.5).text_color(t.dim).child(a.status))
+      .child(dot(a)).child(div().text_size(12).child(`${name(a)} · ${tabTitle(a)}`)).child(div().text_size(10.5).text_color(t.dim).child(a.status))
       .when(opens, (e) => e.child(svg("mods/my-review/chevron-down.svg").size(12).text_color(t.dim)));
     return v_flex().id("ask-agent").track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -137,7 +149,7 @@ export class Dialog {
                     h_flex().id(`to-${a.address}`).h(28).px(8).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
                       .on_click((_e, cx) => { this.pick = a.address; this.confirm = false; this.choosing = false; cx.notify(); })
                       .child(dot(a))
-                      .child(div().flex_1().text_size(12).child(`${name(a)} · ${a.tab_name}`))
+                      .child(div().flex_1().text_size(12).child(`${name(a)} · ${tabTitle(a)}`))
                       .child(div().text_size(10.5).text_color(t.dim).child(a.status))
                       .child(isTarget(a) ? svg("mods/my-review/check.svg").size(12).text_color(t.accent) : div().w(12)))))
               : agentBox(agent, false)))
