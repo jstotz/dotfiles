@@ -54,9 +54,15 @@ For a requested new worktree:
   agent or blindly retry creation. Fix the cause and rerun the failed hook.
 - Open the returned path as a space named after the branch, starting the
   requested agent with its task in the same `space.new` call (`argv`, `task`).
-  When the user names a group or parent, apply it with `herdr-space-group` using
-  the space ID `space.new` returns. Use the user's preferred agent; ask if unspecified
-  and it cannot be inferred from the caller context.
+  Put every new space in a group (the sidebar's categories) with
+  `herdr-space-group set`, using the space ID `space.new` returns. Use the group
+  the user names; otherwise run `herdr-space-group list` and pick the existing
+  group that best fits the task's stage (for example, investigation or
+  evaluation vs. active implementation). Don't invent a new group unless the
+  user asks; if none clearly fits, leave the space ungrouped and say so. Mention
+  the chosen group in your reply so the user can correct it. Apply a named
+  parent with `herdr-space-group set-parent`. Use the user's preferred agent;
+  ask if unspecified and it cannot be inferred from the caller context.
 - When asked what can be cleaned up or archived, run `my-sidebar-ready`. Offer
   `herdr-app do my-sidebar.archive-ready`, which shows the user the list to archive
   from; don't archive spaces yourself.
