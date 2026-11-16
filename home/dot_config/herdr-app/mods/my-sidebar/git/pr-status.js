@@ -4,8 +4,9 @@ import { exec } from "herdr";
 
 export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
+// author, latestReviews and reviewRequests: whether a PR is done for me (ready.js).
 const PR_FIELDS =
-  "id,number,title,url,state,isDraft,headRefName,headRepository,updatedAt,statusCheckRollup,reviewDecision,mergeStateStatus";
+  "id,number,title,url,state,isDraft,headRefName,headRepository,updatedAt,statusCheckRollup,reviewDecision,mergeStateStatus,author,latestReviews,reviewRequests";
 
 /** Terminal PR states win over draft/CI flags left over from when it was open. */
 export function prAppearance(pr, colors) {
@@ -45,6 +46,7 @@ export class PRStatusObserver {
     this.checked = new Map(); // Checkout key -> last attempt time and branch.
     this.entries = new Map(); // Checkout key -> last published PRs or error.
     this.cache = new Map(); // gh argument list -> short-lived response cache.
+    this.viewer = null; // My GitHub login, asked once.
   }
 
   refresh(places, cx) {
@@ -68,6 +70,10 @@ export class PRStatusObserver {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
+        if (!this.viewer) {
+          const me = await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => null);
+          if (me?.code === 0) this.viewer = me.stdout.trim() || null;
+        }
         for (const [key, place] of due) {
           if (!this.isCurrent(key, place)) continue;
           this.checked.set(key, { at: Date.now(), branch: place.branch });

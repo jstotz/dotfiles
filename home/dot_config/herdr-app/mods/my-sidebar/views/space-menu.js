@@ -34,7 +34,7 @@ function newWorktree(space) {
   openOverlay({ mod: "my-sidebar", kind: "dialog", width: 440, height: 190, props: { view: "worktree-new", space } });
 }
 
-function confirmArchive(id) {
+export function confirmArchive(id) {
   const space = spaces().find((s) => s.id === id);
   const folder = space && spaceFolder(space, panes());
   if (!folder) return;

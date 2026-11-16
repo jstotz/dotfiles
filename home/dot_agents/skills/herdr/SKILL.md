@@ -20,7 +20,10 @@ terminals. Load its guides from the installed binaries and follow them:
   space there using the ID that `space.new` returns. The Changes panel
   (the My Review mod) keeps GitHub-style Viewed marks per file; read and set them with
   `my-review-viewed` (run it without arguments for usage), for example when the
-  user asks to mark files matching a pattern as viewed.
+  user asks to mark files matching a pattern as viewed. The sidebar flags spaces
+  ready to archive (worktrees whose PRs are merged, or approved by the user as a
+  reviewer, with no busy agent); list them with `my-sidebar-ready`. Archiving is the
+  user's call: `herdr-app do my-sidebar.archive-ready` opens the list to pick from.
 
 Load each guide once per session and reuse it. Read it again only if it is no
 longer in context or Herdr has been upgraded. Reading this entrypoint

@@ -57,6 +57,9 @@ For a requested new worktree:
   When the user names a group or parent, apply it with `herdr-space-group` using
   the space ID `space.new` returns. Use the user's preferred agent; ask if unspecified
   and it cannot be inferred from the caller context.
+- When asked what can be cleaned up or archived, run `my-sidebar-ready`. Offer
+  `herdr-app do my-sidebar.archive-ready`, which shows the user the list to archive
+  from; don't archive spaces yourself.
 - Keep worktree paths stable after launching processes. A later meaningful name
   should change the Git branch and space label, not move the checkout.
 - Start workers only when requested or implied by the task, and give each one

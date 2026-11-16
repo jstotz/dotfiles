@@ -1,12 +1,14 @@
 // The sidebar's last line: Settings, Mod settings and Add machine as icons. Herdr's
 // own footer gives each a labelled row, which costs twice the height. Mod settings
 // opens Better Config, and shows only when that mod is installed. At the right,
+// how many spaces are ready to archive (a click lists them: archive-ready.js), and
 // Micro (the micro mod's agent, which lives outside every space) and its status;
 // a click summons it.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, run, updates, readTextFile, appHome, terminals } from "herdr";
 import { Icon, SIZE } from "./ui.js";
+import { readyList, openArchiveReady } from "./archive-ready.js";
 
 export class Footer {
   init(_given, cx) {
@@ -70,8 +72,31 @@ export class Footer {
       .child(mark);
   }
 
+  // Spaces ready to archive: their count, or nothing when there are none.
+  ready(t) {
+    const n = readyList().length;
+    if (!n) return null;
+    return h_flex()
+      .id("archive-ready-count")
+      .h(SIZE.icon)
+      .px(7)
+      .gap(5)
+      .flex_none()
+      .items_center()
+      .rounded(6)
+      .text_size(12)
+      .text_color(t.done)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(n === 1 ? "1 space ready to archive" : `${n} spaces ready to archive`)
+      .on_click(() => openArchiveReady())
+      .child(Icon("archive", 13))
+      .child(String(n));
+  }
+
   render() {
     const t = theme();
+    const ready = this.ready(t);
     const updateDot = updates().app.ready ? [div().size(6).rounded_full().bg(t.accent)] : [];
     return h_flex()
       .id("sidebar-footer")
@@ -102,6 +127,7 @@ export class Footer {
         ]),
       )
       .child(div().flex_1())
+      .when(Boolean(ready), (el) => el.child(ready))
       .child(this.micro(t));
   }
 }

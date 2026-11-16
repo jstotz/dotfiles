@@ -3,7 +3,7 @@
 // its terminal with how it went (Herdr keeps a shell in the tab either way): done,
 // and the sidebar closes the space; failed, and the space stays with that shell to
 // fix things in, no longer drawn as going away. Jobs live in shared state, so the confirm dialog
-// can hand one to the sidebar, which starts and watches it.
+// can hand one to the sidebar, which starts and watches it. Several queue, and run one at a time.
 import { shared, setShared, spaces, panes, run, exec, hc, notify } from "herdr";
 
 const KEY = "my-sidebar.archiving";
@@ -21,7 +21,14 @@ export const archiving = () => shared(KEY) ?? {};
 export const isArchiving = (id) => Boolean(archiving()[id]);
 
 export function requestArchive(space, folder, name) {
-  setShared(KEY, { ...archiving(), [space]: { folder, name, state: "queued" } });
+  requestArchives([{ space, folder, name }]);
+}
+
+// Several at once (the ready-to-archive dialog), in one write so none is lost.
+export function requestArchives(list) {
+  const jobs = { ...archiving() };
+  for (const { space, folder, name } of list) jobs[space] = { folder, name, state: "queued" };
+  setShared(KEY, jobs);
 }
 
 function update(id, job) {
@@ -85,7 +92,16 @@ export function runArchives(cx) {
   last = Date.now();
   cx.spawn(async (cx) => {
     try {
-      for (const [id, job] of jobs) await (job.state === "queued" ? start(id, job) : check(id, job));
+      // One archive runs at a time: worktrees of one repo share its git folder and
+      // its lock. The rest wait, queued and drawn as archiving.
+      let running = jobs.some(([, job]) => job.state === "running");
+      for (const [id, job] of jobs) {
+        if (job.state !== "queued") await check(id, job);
+        else if (!running) {
+          running = true;
+          await start(id, job);
+        }
+      }
     } catch (e) {
       console.warn(`my-sidebar archive: ${e.message ?? e}`);
     } finally {

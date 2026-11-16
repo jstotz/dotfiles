@@ -3,7 +3,7 @@ tap 'vjeantet/tap'
 
 # Terminal and shell
 brew 'chezmoi'
-brew 'bun' # Herdr helper scripts (herdr-space-group, my-review-viewed).
+brew 'bun' # Herdr helper scripts (herdr-space-group, my-review-viewed, my-sidebar-ready).
 brew 'starship'
 brew 'atuin'
 brew 'zoxide'

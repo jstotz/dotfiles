@@ -16,6 +16,11 @@ import {
   watchFolder,
   window,
   layout,
+  appHome,
+  checking,
+  exec,
+  readTextFile,
+  writeTextFile,
 } from "herdr";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
@@ -24,6 +29,8 @@ import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
 import { spaceGroups, DEFAULT_GROUP, within } from "../git/groups.js";
 import { isArchiving, runArchives } from "../git/archive.js";
+import { READY_KEY, prsDone, warnings } from "../git/ready.js";
+import { confirmArchive } from "./space-menu.js";
 
 const USUAL_BRANCHES = new Set(["main", "master"]);
 const rowHeight = ({ rails }) => (rails.length ? 26 : 28);
@@ -141,6 +148,7 @@ export class Spaces {
       };
     });
     if (this.settings.pull_request_status) this.prObserver.refresh(places, cx);
+    this.publishReady(sp, ps, cx);
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
@@ -666,6 +674,91 @@ export class Spaces {
       .when(shown, (el) => el.tooltip(branch).child(branch));
   }
 
+  // ── Ready to archive ──────────────────────────────────────────────────────
+
+  // A worktree space whose PRs are done (merged, or someone else's that I approved),
+  // with no agent working or blocked in it: what to show, or null.
+  readiness(w, ps, busy) {
+    if (busy.has(w.id) || isArchiving(w.id)) return null;
+    const key = checkoutKey(w, ps);
+    const g = this.git[key];
+    if (!g?.linked) return null;
+    const prs = this.checkoutStatus(w, ps)?.prs ?? [];
+    const reason = prsDone(prs, this.prObserver.viewer);
+    if (!reason) return null;
+    return {
+      space: w.id,
+      name: w.name,
+      folder: JSON.parse(key)[1],
+      machine: w.machine ?? null,
+      reason,
+      warnings: warnings(g),
+      prs: prs.map((pr) => ({ repository: pr.repository, number: pr.number, title: pr.title, url: pr.url, state: pr.state })),
+    };
+  }
+
+  // Runs on the sidebar's timer; publishes only when the list changes.
+  publishReady(sp, ps, cx) {
+    const busy = new Set(
+      agents()
+        .filter((a) => a.status === "working" || a.status === "blocked")
+        .map((a) => a.space),
+    );
+    this.ready = new Map();
+    for (const w of sp) {
+      const r = this.readiness(w, ps, busy);
+      if (r) this.ready.set(w.id, r);
+    }
+    const list = [...this.ready.values()];
+    const text = JSON.stringify(list);
+    if (text === this.readyText) return;
+    this.readyText = text;
+    setShared(READY_KEY, list);
+    if (!checking()) this.writeReady(list, cx);
+  }
+
+  writeReady(list, cx) {
+    const folder = `${appHome()}/data/my-sidebar`;
+    const file = `${folder}/ready.json`;
+    const text = `${JSON.stringify({ updated: new Date().toISOString(), spaces: list }, null, 2)}\n`;
+    // One write at a time, in order: each replaces what the last one wrote.
+    this.readyWrites = (this.readyWrites ?? exec("mkdir", ["-p", folder]))
+      .then(async () => writeTextFile(file, text, await readTextFile(file)))
+      .catch((e) => console.warn(`my-sidebar ready.json: ${e.message ?? e}`));
+  }
+
+  // Ready to archive, in place of the PR badge: the archive icon (click: the
+  // archive confirmation), a mark when archiving would lose work, and the PR number.
+  readyBadge(w, ready, t, compact = false) {
+    const pr = this.checkoutPRs(w)[0];
+    const tip = [`Ready to archive: ${ready.reason}`, ...ready.warnings.map((x) => `Would lose ${x}`), "Click to archive"];
+    const icon = h_flex()
+      .id(`space-ready-${w.id}`)
+      .gap(2)
+      .flex_none()
+      .items_center()
+      .rounded(4)
+      .cursor_pointer()
+      .text_color(t.done)
+      .hover((s) => s.bg(t.hover))
+      .tooltip(tip.join("\n"))
+      .accessibility_label(`Archive ${w.name}`)
+      // The row selects on mouse-up: keep both from reaching it.
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_e, cx) => {
+        cx.stop_propagation();
+        confirmArchive(w.id);
+      })
+      .child(Icon("archive", 13).flex_none())
+      .when(ready.warnings.length > 0, (el) => el.child(div().text_size(TEXT.caption).font_bold().text_color(t.blocked).child("!")));
+    return h_flex()
+      .gap(4)
+      .flex_none()
+      .items_center()
+      .child(icon)
+      .when(!compact && Boolean(pr), (el) => el.child(this.prNumber(w, pr, prAppearance(pr, t))));
+  }
+
   // At the right: the checkout's pull request, and ahead/behind on the selected space.
   // `trailing`, set by the lists view, adds a folded space's status.
   gitTail(g, active, t, w) {
@@ -678,7 +771,8 @@ export class Spaces {
         .text_color(t.dim)
         .child("archiving")
         .child(Icon("spinner", 12).text_color(t.muted).spin(900));
-    const pr = w ? this.prBadge(w, t) : null;
+    const ready = w && this.ready?.get(w.id);
+    const pr = ready ? this.readyBadge(w, ready, t) : w ? this.prBadge(w, t) : null;
     const trailing = w ? (this.trailing?.(w) ?? []) : [];
     return h_flex()
       .flex_none()
@@ -694,8 +788,7 @@ export class Spaces {
 
   // The branch and PR must describe the same checkout: the space's first
   // terminal, matching Herdr's space naming and worktree grouping semantics.
-  checkoutStatus(w) {
-    const ps = panes();
+  checkoutStatus(w, ps = panes()) {
     const folder = spaceFolder(w, ps);
     const tabs = new Set((w.tabs ?? []).map((tab) => tab.id));
     const branch =
@@ -906,7 +999,8 @@ export class Spaces {
   }
 
   compact({ w, i }, t) {
-    const badge = this.prBadge(w, t, true);
+    const ready = this.ready?.get(w.id);
+    const badge = ready ? this.readyBadge(w, ready, t, true) : this.prBadge(w, t, true);
     return h_flex()
       .id(`space-${w.id}`)
       .h(26)
