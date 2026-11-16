@@ -1,6 +1,6 @@
 // Viewed marks, like a GitHub review's "Viewed" box. Each mark is saved with a fingerprint of that
 // file's diff in that scope, so when the diff changes the mark no longer
-// matches: the file shows unchecked again, flagged as changed since viewed.
+// matches: the file shows unchecked again, like one never viewed.
 //
 // A fingerprint is the file's status, its blob on the base side and its blob on
 // the reviewed side (`git diff --raw`), with working-tree files hashed by

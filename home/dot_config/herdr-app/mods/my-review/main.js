@@ -370,7 +370,9 @@ export default class Changes extends View {
   }
 
   // The shown scope's id: its name, or "commit:<sha>" for a picked commit.
-  // A file's viewed box: checked while its saved mark matches its diff now.
+  // A file's viewed box: checked while its saved mark matches its diff now. A
+  // mark that no longer matches ("changed") is drawn like no mark at all: an
+  // edited file and one never looked at are both just unviewed.
   viewedState(path) {
     const mark = this.marks?.[path];
     return !mark ? "unviewed" : mark === this.prints?.[path] ? "viewed" : "changed";
@@ -416,15 +418,13 @@ export default class Changes extends View {
           .child(svg(`mods/my-review/chevron-${this.isExpanded(f.path) ? "down" : "right"}.svg`).size(12).flex_none().text_color(this.isExpanded(f.path) ? t.foreground : t.dim))
           // The viewed box (viewed.js): checked while this diff is the one you viewed.
           .child(div().id(`viewed-${f.path}`).size(15).flex_none().flex().items_center().justify_center().rounded(4).border_1().cursor_pointer()
-            .border_color(viewed === "viewed" ? t.accent : viewed === "changed" ? t.blocked : t.input).when(viewed === "viewed", (e) => e.bg(t.accent).text_color(t.accent_foreground))
+            .border_color(viewed === "viewed" ? t.accent : t.input).when(viewed === "viewed", (e) => e.bg(t.accent).text_color(t.accent_foreground))
             .hover((s) => s.border_color(t.accent))
-            .tooltip(viewed === "viewed" ? "Viewed · click to unmark" : viewed === "changed" ? "Changed since you viewed it · click to mark viewed" : "Mark as viewed")
+            .tooltip(viewed === "viewed" ? "Viewed · click to unmark" : "Mark as viewed")
             .on_click((_e, cx) => { cx.stop_propagation(); this.handle.focus(); this.toggleViewed(f.path, cx); })
             .when(viewed === "viewed", (e) => e.child(svg("mods/my-review/check.svg").size(11))))
-          .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
-          .child(h_flex().flex_1().min_w(0).when(viewed === "viewed", (e) => e.opacity(0.55)).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
-          .when(viewed === "changed", (e) => e.child(div().text_size(10.5).text_color(t.blocked).child("changed")))
-          // Open in the tab's nvim (e), at the line clicked last or the first change.
+          .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.ansi3).child(f.status))
+          .child(h_flex().flex_1().min_w(0).when(viewed === "viewed", (e) => e.opacity(0.55)).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))          // Open in the tab's nvim (e), at the line clicked last or the first change.
           .child(div().id(`edit-file-${f.path}`).size(18).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer().text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open in nvim (e)")
             .on_click((_e, cx) => { cx.stop_propagation(); this.editFile(f.path, cx); }).child(svg("mods/my-review/edit.svg").size(12)))
