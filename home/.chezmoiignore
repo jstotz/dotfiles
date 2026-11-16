@@ -1,0 +1,2 @@
+# Herdr writes its own copy of these type stubs into each installed mod.
+**/gpui-kit.d.ts

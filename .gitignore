@@ -3,3 +3,5 @@
 *.local
 *.local.*
 *.log
+# Herdr regenerates these type stubs in every mod folder it loads.
+gpui-kit.d.ts
