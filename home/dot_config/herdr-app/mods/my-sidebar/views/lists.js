@@ -1,15 +1,19 @@
 // Spaces and agents in one block. Combined (the default): tabs for Spaces, with
-// each space's tabs and agents under it, and Agents. With `combined: false` in the settings: the
+// each space's tabs and agents under it, Agents, and Reviews (the PRs I review, with
+// a count of those asking for me that have no space: reviews.js). With `combined: false` in the settings: the
 // two lists one above the other, as two blocks of this mod would draw them.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, spaces, theme, setAgentOrder } from "herdr";
+import { agents, focused, spaces, theme, setAgentOrder, shared } from "herdr";
 import { Spaces, carry } from "./spaces.js";
 import { isArchiving } from "../git/archive.js";
 import { Agents } from "./agents.js";
+import { Reviews, reviewsWaiting } from "./reviews.js";
 import { TEXT, Badge, Rail, Icon } from "./ui.js";
 
-const TABS = ["spaces", "agents"];
+const TABS = ["spaces", "agents", "reviews"];
+// `my-sidebar.reviews` (panel-toggle.js) asks every copy to show a tab through this.
+export const SHOW_TAB_KEY = "my-sidebar.show-tab";
 // A folded space speaks for its agents: the most urgent one's state.
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 
@@ -19,6 +23,8 @@ export class Lists {
     this.spaces.init(props, cx);
     this.agents = new Agents();
     this.agents.init(props, cx);
+    this.reviews = new Reviews(this.spaces);
+    this.shownAsk = shared(SHOW_TAB_KEY)?.at ?? 0;
     const saved = localStorage.getItem("lists.tab");
     this.tab = TABS.includes(saved) ? saved : "spaces";
     // Space ID -> folded, for spaces the person folded or opened. Others follow the
@@ -76,8 +82,20 @@ export class Lists {
     cx.notify();
   }
 
+  // Reviews shows only while the sidebar finds review requests (its settings).
+  hasReviews() {
+    const s = this.spaces.settings;
+    return s.pull_request_status && s.review_requests;
+  }
+
   render() {
     const t = theme();
+    const ask = shared(SHOW_TAB_KEY);
+    if (ask?.at > this.shownAsk) {
+      this.shownAsk = ask.at;
+      if (TABS.includes(ask.tab)) this.tab = ask.tab;
+    }
+    if (this.tab === "reviews" && !this.hasReviews()) this.tab = "spaces";
     const collapsed = this.spaces.collapsed();
     const root = v_flex()
       .id("better-sidebar-lists")
@@ -107,6 +125,7 @@ export class Lists {
 
     const view = this.agents.readView();
     root.child(this.tabBar(t, view));
+    if (this.tab === "reviews") return root.child(this.reviews.render(t));
     if (this.tab !== "spaces") return root.child(this.agents.render({ view, heading: false }));
 
     // Spaces, each with its tabs and agents beneath in tab order, so rows don't move as
@@ -184,7 +203,8 @@ export class Lists {
 
   // Tabs side by side from the left, the picked one filled.
   tabBar(t, view) {
-    const tab = (id, label, count) =>
+    const waiting = this.hasReviews() ? reviewsWaiting() : 0;
+    const tab = (id, label, count, alert = false) =>
       h_flex()
         .id(`lists-tab-${id}`)
         .px(10)
@@ -201,8 +221,22 @@ export class Lists {
         .when(this.tab !== id, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_click((_e, cx) => this.pick(id, cx))
         .child(label)
-        // The count badge the group headers use.
-        .when(count !== null, (el) => el.child(Badge(count)));
+        // The count badge the group headers use; filled when it asks for attention.
+        .when(count !== null && !alert, (el) => el.child(Badge(count)))
+        .when(alert, (el) =>
+          el.child(
+            div()
+              .flex_none()
+              .px(5)
+              .py(1)
+              .rounded(4)
+              .bg(t.accent)
+              .text_color(t.chrome)
+              .text_size(TEXT.badge)
+              .font_semibold()
+              .child(String(count)),
+          ),
+        );
     return h_flex()
       .px(8)
       .pt(6)
@@ -218,8 +252,17 @@ export class Lists {
           .flex_1()
           .gap(2)
           .child(tab("spaces", "Spaces", null))
-          .child(tab("agents", "Agents", view.count)),
+          .child(tab("agents", "Agents", view.count))
+          .when(this.hasReviews(), (el) =>
+            el.child(tab("reviews", "Reviews", waiting || null, waiting > 0)),
+          ),
       )
-      .child(this.tab === "spaces" ? this.spaces.newSpaceButton() : this.agents.sortMenu());
+      .child(
+        this.tab === "spaces"
+          ? this.spaces.newSpaceButton()
+          : this.tab === "reviews"
+            ? this.reviews.refreshButton(t)
+            : this.agents.sortMenu(),
+      );
   }
 }

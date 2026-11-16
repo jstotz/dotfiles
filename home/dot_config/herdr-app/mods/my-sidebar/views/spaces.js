@@ -30,6 +30,8 @@ import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
 import { spaceGroups, DEFAULT_GROUP, within } from "../git/groups.js";
 import { isArchiving, runArchives } from "../git/archive.js";
 import { READY_KEY, prsDone, warnings } from "../git/ready.js";
+import { REVIEWS_KEY, prId, annotate } from "../git/reviews.js";
+import { ReviewRequests, reviewJobs, runReviewSpaces } from "../git/review-spaces.js";
 import { confirmArchive } from "./space-menu.js";
 
 const USUAL_BRANCHES = new Set(["main", "master"]);
@@ -43,7 +45,13 @@ const connector = (i, n) => (i === n - 1 ? "└" : "├");
 const GIT_FALLBACK_MS = 15000;
 // Preferences a person may change in the installed mod.json under `settings`.
 // `combined` is read by the lists view: tabs, or spaces above agents.
-const DEFAULT_SETTINGS = { git: { retry_after: "15s" }, pull_request_status: true, combined: true };
+// `review_requests` needs `pull_request_status`: it tells which PRs have spaces.
+const DEFAULT_SETTINGS = {
+  git: { retry_after: "15s" },
+  pull_request_status: true,
+  review_requests: true,
+  combined: true,
+};
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -75,6 +83,7 @@ export class Spaces {
 
   init(_props, cx) {
     this.prObserver = new PRStatusObserver();
+    this.reviews = new ReviewRequests();
     this.settings = DEFAULT_SETTINGS;
     this.applySettings(cx);
     // Repository caches are keyed by [machine, folder], so equal paths on
@@ -149,6 +158,7 @@ export class Spaces {
     });
     if (this.settings.pull_request_status) this.prObserver.refresh(places, cx);
     this.publishReady(sp, ps, cx);
+    if (this.settings.pull_request_status && this.settings.review_requests) this.publishReviews(sp, ps, cx);
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
@@ -725,6 +735,38 @@ export class Spaces {
     this.readyWrites = (this.readyWrites ?? exec("mkdir", ["-p", folder]))
       .then(async () => writeTextFile(file, text, await readTextFile(file)))
       .catch((e) => console.warn(`my-sidebar ready.json: ${e.message ?? e}`));
+  }
+
+  // ── Reviews ───────────────────────────────────────────────────────────────
+
+  // The PRs I review, each with the space tracking it (or where Start would make its
+  // worktree), for the Reviews tab; also runs the spaces that tab asked for.
+  publishReviews(sp, ps, cx) {
+    this.reviews.refresh(cx);
+    const spaceOf = new Map();
+    const checkouts = [];
+    for (const w of sp) {
+      const key = checkoutKey(w, ps);
+      const [machine, folder] = JSON.parse(key);
+      const linked = Boolean(this.git[key]?.linked);
+      checkouts.push({ folder, machine, repositories: this.prObserver.repositories.get(key) ?? [], linked });
+      // A worktree beats the main checkout when both are on the PR's branch.
+      for (const pr of this.prObserver.entries.get(key)?.prs ?? []) {
+        const id = prId(pr.repository, pr.number);
+        if (!spaceOf.has(id) || linked) spaceOf.set(id, w.id);
+      }
+    }
+    runReviewSpaces(new Set(spaceOf.keys()), cx);
+    // Until every space's PRs are known, a PR with a space could look like it has none.
+    const places = [...this.prObserver.places.keys()];
+    if (!places.every((key) => this.prObserver.entries.has(key))) return;
+    if (!this.reviews.list && !this.reviews.error) return;
+    const list = annotate(this.reviews.list ?? [], spaceOf, reviewJobs(), checkouts);
+    const value = { list, error: this.reviews.error, updated: this.reviews.at };
+    const text = JSON.stringify(value);
+    if (text === this.reviewsText) return;
+    this.reviewsText = text;
+    setShared(REVIEWS_KEY, value);
   }
 
   // Ready to archive, in place of the PR badge: the archive icon (click: the

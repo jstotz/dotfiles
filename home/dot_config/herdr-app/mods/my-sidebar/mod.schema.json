@@ -89,6 +89,12 @@
           "description": "Colour spaces by their pull request's state, through the GitHub CLI. Turn off if you don't have gh.",
           "type": "boolean",
           "default": true
+        },
+        "review_requests": {
+          "title": "Review requests",
+          "description": "The Reviews tab: the open PRs that ask for your review or that you've reviewed, with a count of requests that have no space yet, and Start to make one (a worktree, and Claude with review-prompt.md). Needs Pull request status, and Spaces and agents in tabs.",
+          "type": "boolean",
+          "default": true
         }
       }
     }

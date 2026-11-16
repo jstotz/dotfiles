@@ -5,12 +5,14 @@
 // opens the panel on the Changes tab with My Review holding the keyboard, or,
 // when it holds the keyboard already, hides the panel again. And `prs` (cmd-g):
 // the Branch PR tab, shown or hidden; `artifacts` likewise for My Artifacts. And
-// `archive-ready`: the list of spaces ready to archive.
+// `archive-ready`: the list of spaces ready to archive. And `reviews`: the
+// sidebar's Reviews tab.
 import { h_flex } from "gpui-base";
-import { theme, run, props, layout, nextCommand } from "herdr";
+import { theme, run, props, layout, nextCommand, setShared } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { openArchiveReady } from "./archive-ready.js";
+import { SHOW_TAB_KEY } from "./lists.js";
 
 export class PanelToggle {
   init(_props, cx) {
@@ -23,6 +25,7 @@ export class PanelToggle {
         else if (command === "prs") this.tab("pull-requests");
         else if (command === "artifacts") this.tab("artifacts");
         else if (command === "archive-ready") openArchiveReady();
+        else if (command === "reviews") setShared(SHOW_TAB_KEY, { tab: "reviews", at: Date.now() });
       }
     });
   }
