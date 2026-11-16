@@ -28,6 +28,16 @@ test('Claude Docs: a new doc is created with its name; edits to one are uses', (
   expect(fromCall('mcp__claude_ai_Claude_Docs__read', { ref: { object: 'project', id: 'D2' } }, 'x\n# Rollout plan\nbody')?.title).toBe('Rollout plan');
 });
 
+test('a Claude Docs read gives the doc its name and share link', () => {
+  const result = [{ type: 'text', text: '{"verdict":"allow","value":{"name":"Scheduled tasks — design"},"frame":{"slug":"D3","artifactUrl":"https://claude.ai/artifact/SHARE3"}}\n\nThis doc takes suggestions.' }];
+  const found = new Map<string, Artifact>();
+  // As scan passes it: the result's text parts, not their JSON.
+  const hit = fromCall('mcp__claude_ai_Claude_Docs__read', { ref: { object: 'project', id: 'D3' } }, result.map((p) => p.text).join('\n'));
+  expect(hit).toMatchObject({ url: 'https://claude.ai/code/artifact/D3', title: 'Scheduled tasks — design', share: 'https://claude.ai/artifact/SHARE3' });
+  record(found, hit!, '2026-01-01', 's1');
+  expect(found.get(hit!.url)?.share).toBe('https://claude.ai/artifact/SHARE3');
+});
+
 test('calls fold into one entry per URL, keeping titles, times and sessions', () => {
   const found = new Map<string, Artifact>();
   record(found, { url: 'u', created: true, title: 'T', description: null }, '2026-01-02', 's1');
@@ -53,6 +63,15 @@ test('a doc seen by its share link and by its id is one entry, under the share l
   const out = merge([a('https://claude.ai/artifact/SLUG', 'Plan', true, '2026-01-01', 's1'), a('https://claude.ai/code/artifact/uuid-1', 'Plan', false, '2026-01-04', 's2'), a('https://claude.ai/code/artifact/uuid-2', 'Untitled', false, '2026-01-02', 's3')]);
   expect(out.map((x) => x.url)).toEqual(['https://claude.ai/artifact/SLUG', 'https://claude.ai/code/artifact/uuid-2']);
   expect(out[0]).toMatchObject({ created: true, last: '2026-01-04', sessions: ['s1', 's2'] });
+});
+
+test('a doc seen by its id is merged into its share link by that link, even untitled', () => {
+  const a = (url: string, title: string | null, last: string, s: string, share?: string): Artifact => ({ url, title, description: 'Claude Doc', created: false, first: last, last, sessions: [s], ...(share && { share }) });
+  const out = merge([a('https://claude.ai/code/artifact/id-1', null, '2026-01-05', 's2', 'https://claude.ai/artifact/S1'), a('https://claude.ai/artifact/S1', 'Plan', '2026-01-01', 's1')]);
+  expect(out).toHaveLength(1);
+  expect(out[0]).toMatchObject({ url: 'https://claude.ai/artifact/S1', title: 'Plan', last: '2026-01-05', sessions: ['s1', 's2'] });
+  // Seen only by its id: listed by its share link.
+  expect(merge([a('https://claude.ai/code/artifact/id-2', null, '2026-01-05', 's3', 'https://claude.ai/artifact/S2')])[0].url).toBe('https://claude.ai/artifact/S2');
 });
 
 test('a file name becomes a readable title', () => {

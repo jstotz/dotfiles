@@ -25,9 +25,11 @@ export type Artifact = {
   sessions: string[];
   titled?: string;
   name?: string;
+  share?: string;
 };
 
-type Titles = Record<string, { title: string | null; checked: string; elsewhere?: boolean; description?: string | null; name?: string }>;
+// checked: when the title was read; searched: when other folders' sessions were last searched for it.
+type Titles = Record<string, { title: string | null; checked: string; elsewhere?: boolean; description?: string | null; name?: string; share?: string; searched?: string }>;
 
 const USAGE = `usage: herdr-artifacts [--json] <folder>...
        herdr-artifacts refresh-titles <folder>...
@@ -72,11 +74,26 @@ const URLS = new RegExp(URL.source, 'g');
 export const projectDir = (folder: string) =>
   join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects', folder.replace(/[^A-Za-z0-9]/g, '-'));
 
-const text = (content: unknown) => (typeof content === 'string' ? content : JSON.stringify(content ?? ''));
+// A tool result's text: its text parts as written, not JSON-escaped.
+const text = (content: unknown) => {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content) && content.every((p) => typeof p?.text === 'string')) return content.map((p) => p.text).join('\n');
+  return JSON.stringify(content ?? '');
+};
 const basename = (path: unknown) => (typeof path === 'string' ? path.split('/').pop()!.replace(/\.[a-z]+$/i, '') : null);
 
 // What one tool call says about artifacts: the URL it made or touched, and its title.
-export type Hit = { url: string; created: boolean; title: string | null; description: string | null; name?: string | null };
+export type Hit = { url: string; created: boolean; title: string | null; description: string | null; name?: string | null; share?: string };
+
+// A Claude Docs read: the doc's name and its share link, from the JSON it starts with
+// ({"value":{"name":…},"frame":{"artifactUrl":…}}), or a first heading.
+function docRead(result: string): { title: string | null; share?: string } {
+  let v: any = null;
+  try { v = JSON.parse(result.split('\n\n')[0]); } catch {}
+  const name = typeof v?.value?.name === 'string' ? v.value.name.trim() : '';
+  const share = [v?.frame?.artifactUrl, v?.frame?.url].find((u) => typeof u === 'string' && URL.test(u))?.match(URL)?.[0];
+  return { title: name || (result.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? null), ...(share && { share }) };
+}
 export function fromCall(name: string, input: any, result: string): Hit | null {
   input ??= {};
   if (name === 'Artifact') {
@@ -103,8 +120,8 @@ export function fromCall(name: string, input: any, result: string): Hit | null {
     // A doc's own link is /code/artifact/<id>; reading it shows its title as the first heading.
     const id = input.container?.id ?? input.ref?.id;
     if (typeof id !== 'string' || !/^[A-Za-z0-9-]+$/.test(id)) return null;
-    const title = name.endsWith('__read') ? result.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? null : null;
-    return { url: `https://claude.ai/code/artifact/${id}`, created: false, title, description: 'Claude Doc' };
+    const read = name.endsWith('__read') ? docRead(result) : { title: null };
+    return { url: `https://claude.ai/code/artifact/${id}`, created: false, description: 'Claude Doc', ...read };
   }
   if (name === 'mcp__claude-artifacts__publish_files') {
     const url = result.match(URL)?.[0];
@@ -123,6 +140,7 @@ export function record(found: Map<string, Artifact>, hit: Hit, at: string, sessi
   if (hit.title && (!a.titled || at >= a.titled)) { a.title = hit.title; a.titled = at; }
   a.description = hit.description ?? a.description;
   if (hit.name) a.name = hit.name;
+  if (hit.share && hit.share !== hit.url) a.share = hit.share;
   if (at < a.first) a.first = at;
   if (at > a.last) a.last = at;
   if (!a.sessions.includes(session)) a.sessions.push(session);
@@ -195,39 +213,59 @@ export async function artifacts(folders: string[]) {
 
 // An artifact these folders only used was often made in another one: find the
 // sessions anywhere that mention it and take its title from where it was published.
+// A doc seen only by its id is searched for its share link too, to merge the two.
 async function titlesFromElsewhere(found: Map<string, Artifact>, scanned: Set<string>) {
   const root = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
   const titles = loadTitles(), day = Date.now() - 86400000;
   let changed = false;
   for (const a of found.values()) {
-    if (a.title) continue;
-    const cached = titles[a.url];
-    if (cached?.elsewhere && Date.parse(cached.checked) > day) {
-      a.title = cached.title; a.description ??= cached.description ?? null; a.name ??= cached.name;
+    const cached = titles[a.url], refreshed = Boolean(cached?.title && !cached.elsewhere);
+    if (cached?.share) a.share ??= cached.share;
+    const needTitle = !a.title && !refreshed, needShare = /\/code\/artifact\//.test(a.url) && !a.share;
+    if (!needTitle && !needShare) continue;
+    // Entries from before share links were searched for only count as a title search.
+    const searched = cached?.searched ?? (cached?.elsewhere && !needShare ? cached.checked : undefined);
+    if (searched && Date.parse(searched) > day) {
+      if (needTitle && cached?.elsewhere) { a.title = cached.title; a.description ??= cached.description ?? null; a.name ??= cached.name; }
       continue;
     }
     const r = spawnSync('grep', ['-rlF', '--include=*.jsonl', a.url, root], { encoding: 'utf8', timeout: 20000 });
     const files = (r.stdout ?? '').split('\n').filter((f) => f && !scanned.has(join(f, '..'))).slice(0, 20);
     const elsewhere = new Map<string, Artifact>();
     for (const f of files) await scan(f, f.split('/').pop()!.replace(/\.jsonl$/, ''), elsewhere);
-    const there = elsewhere.get(a.url);
-    if (there?.title) a.title = there.title;
+    const there = elsewhere.get(a.url), now = new Date().toISOString();
+    if (needTitle && there?.title) a.title = there.title;
     if (there?.description) a.description ??= there.description;
     if (there?.name) a.name ??= there.name;
-    titles[a.url] = { title: there?.title ?? null, checked: new Date().toISOString(), elsewhere: true, description: there?.description ?? null, name: there?.name };
+    if (there?.share) a.share ??= there.share;
+    // Keep a title refresh-titles read; record only the search.
+    titles[a.url] = refreshed
+      ? { ...cached!, share: a.share ?? cached!.share, searched: now }
+      : { title: needTitle ? there?.title ?? null : cached?.title ?? a.title, checked: now, elsewhere: true, description: there?.description ?? null, name: there?.name, share: a.share, searched: now };
     changed = true;
   }
   if (changed) saveTitles(titles);
 }
 
 // A doc can show up twice: by its share link (/artifact/<slug>) and by its id
-// (/code/artifact/<id>). With the same title they're one doc: keep the share link.
+// (/code/artifact/<id>). They're one doc when a read of the id gave that share
+// link, or failing that when they have the same title: keep the share link.
 export function merge(list: Artifact[]) {
-  const byTitle = new Map<string, Artifact>();
-  for (const a of list) if (a.title && a.title !== 'Untitled' && !/\/code\/artifact\//.test(a.url)) byTitle.set(a.title, a);
+  const byTitle = new Map<string, Artifact>(), byUrl = new Map<string, Artifact>();
+  for (const a of list) {
+    if (/\/code\/artifact\//.test(a.url)) continue;
+    byUrl.set(a.url, a);
+    if (a.title && a.title !== 'Untitled') byTitle.set(a.title, a);
+  }
   return list.filter((a) => {
-    const into = a.title && /\/code\/artifact\//.test(a.url) ? byTitle.get(a.title) : undefined;
-    if (!into) return true;
+    if (!/\/code\/artifact\//.test(a.url)) return true;
+    const into = (a.share && byUrl.get(a.share)) || (a.title ? byTitle.get(a.title) : undefined);
+    if (!into) {
+      // Only its id was seen here: list it by its share link when that's known.
+      if (a.share) { a.url = a.share; delete a.share; }
+      return true;
+    }
+    into.title ??= a.title;
     into.created ||= a.created;
     if (a.first < into.first) into.first = a.first;
     if (a.last > into.last) into.last = a.last;
@@ -260,7 +298,8 @@ export async function refreshTitles(folders: string[]) {
   for (const item of answer as any[]) {
     if (!item || !asked.has(item.url)) continue;
     const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 200) : null;
-    titles[item.url] = { title, checked: now };
+    const { elsewhere: _, ...kept } = titles[item.url] ?? {};
+    titles[item.url] = { ...kept, title, checked: now };
     n++;
   }
   saveTitles(titles);
