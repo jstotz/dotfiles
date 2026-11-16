@@ -679,7 +679,7 @@ export class Agents {
     const label = view.label(a);
     const namesSpace = !view.nested;
     // A row is its tab's title, as Herdr's tab bar shows it; the icon says which agent.
-    const name = a.tab_name || label;
+    const name = label;
     const idle = a.status === "idle" && !a.focused;
     return h_flex()
       .flex_1()
