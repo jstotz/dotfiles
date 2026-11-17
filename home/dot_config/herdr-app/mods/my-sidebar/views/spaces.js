@@ -38,6 +38,16 @@ import { confirmArchive } from "./space-menu.js";
 import { textWidth, fitsBeside } from "./fit.js";
 
 const USUAL_BRANCHES = new Set(["main", "master"]);
+
+// A name as a branch would spell it: lowercase, apostrophes dropped, and every other
+// run of punctuation or spaces a single hyphen.
+const kebab = (name) =>
+  String(name ?? "")
+    .toLowerCase()
+    .replace(/['’"]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+
 const rowHeight = ({ rails }) => (rails.length ? 26 : 28);
 // A row's rails carried on beneath it: a branch becomes a line, an end becomes blank.
 export const carry = (rails) => rails.map((k) => (k === "├" ? "│" : k === "└" ? "" : k));
@@ -680,10 +690,11 @@ export class Spaces {
 
   // The right end of a name row: the branch unless it's the usual one or repeats the
   // name, and on the selected space how far it is from its remote.
-  // The branch, quietly beside the name. main, master and the space's own name go without saying.
+  // The branch, quietly beside the name. main, master and the space's own name go without
+  // saying, including the name kebab-cased ("CA: Unknown Senders" on ca-unknown-senders).
   shownBranch(g, name) {
     const branch = g?.branch === "(detached)" ? "detached" : (g?.branch ?? "detached");
-    return g && !USUAL_BRANCHES.has(branch) && branch !== name ? branch : null;
+    return g && !USUAL_BRANCHES.has(branch) && branch !== name && branch !== kebab(name) ? branch : null;
   }
 
   branchName(g, name, t) {
