@@ -13,6 +13,7 @@ import { exec, shared, setShared, spaces, appHome, readTextFile, writeTextFile, 
 import { parseTaskRef, taskQuery, readTask } from "./tasks.js";
 import { checkoutFor } from "./reviews.js";
 import { spaceJobs, requestSpaces, jobErrors } from "./work-spaces.js";
+import { github } from "./github.js";
 
 export const START_REQUESTS_KEY = "my-sidebar.start-requests";
 const RESULTS_KEY = "my-sidebar.start-results";
@@ -69,14 +70,8 @@ export function runStartRequests({ spaceOf, checkouts, listed }, cx) {
         const want = `${ref.repository}#${ref.number}`.toLowerCase();
         let task = listed.find((t) => t.id === want);
         if (!task) {
-          const r = await exec("gh", ["api", "graphql", "-f", `query=${taskQuery(ref)}`]);
-          let response;
-          try {
-            response = JSON.parse(r.stdout);
-          } catch {
-            throw new Error((r.stderr || "GitHub unavailable; check gh auth login").trim());
-          }
-          task = readTask(response, ref);
+          // Asked at once rather than batched: someone is waiting on it.
+          task = readTask(await github.graphql(taskQuery(ref)), ref);
         }
         const base = { link: request.link, task: task.id, kind: task.kind, title: task.title };
         const space = spaceOf.get(task.id);

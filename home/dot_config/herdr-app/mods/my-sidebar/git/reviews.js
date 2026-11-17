@@ -22,15 +22,15 @@ const FIELDS = `nodes { ... on PullRequest {
       latestReviews(first: 20) { nodes { author { login } state } }
     } }`;
 
-export const REVIEW_QUERY = `query {
-  viewer { login }
-  requested: search(query: ${JSON.stringify(REQUESTED_SEARCH)}, type: ISSUE, first: 50) {
+// The two searches, for the coordinator (github.js) to batch with other asks.
+export const REVIEW_FIELDS = `  requested: search(query: ${JSON.stringify(REQUESTED_SEARCH)}, type: ISSUE, first: 50) {
     ${FIELDS}
   }
   reviewed: search(query: ${JSON.stringify(REVIEWED_SEARCH)}, type: ISSUE, first: 30) {
     ${FIELDS}
-  }
-}`;
+  }`;
+
+export const REVIEW_QUERY = `query {\n  viewer { login }\n${REVIEW_FIELDS}\n}`;
 
 /** One PR's identity across repositories: "owner/repo#12", case-folded. */
 export const prId = (repository, number) => `${String(repository).toLowerCase()}#${number}`;

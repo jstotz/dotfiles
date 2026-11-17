@@ -21,9 +21,8 @@ export const ISSUE_LINK_CONFIG = "herdr-issue";
 
 export const ASSIGNED_SEARCH = "is:open is:issue archived:false assignee:@me";
 
-export const ISSUE_QUERY = `query {
-  viewer { login }
-  assigned: search(query: ${JSON.stringify(ASSIGNED_SEARCH)}, type: ISSUE, first: 50) {
+// The search, for the coordinator (github.js) to batch with other asks.
+export const ISSUE_FIELDS = `  assigned: search(query: ${JSON.stringify(ASSIGNED_SEARCH)}, type: ISSUE, first: 50) {
     nodes { ... on Issue {
       number title url updatedAt
       author { login }
@@ -31,8 +30,9 @@ export const ISSUE_QUERY = `query {
       labels(first: 5) { nodes { name } }
       closedByPullRequestsReferences(first: 5, includeClosedPrs: false) { nodes { number } }
     } }
-  }
-}`;
+  }`;
+
+export const ISSUE_QUERY = `query {\n  viewer { login }\n${ISSUE_FIELDS}\n}`;
 
 /** "owner/repo#12" from 12, #12, owner/repo#12 or an issue URL; null otherwise. */
 export function parseIssueRef(text, repository) {

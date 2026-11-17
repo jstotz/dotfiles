@@ -1,8 +1,8 @@
 // Read-only PR discovery for each [machine, checkout]. This observer is separate
 // from space rendering so frequent redraws never launch Git or GitHub commands.
-import { exec } from "herdr";
-import { buildPRQuery, readPRResponse } from "./pr-query.js";
+import { exec, shared } from "herdr";
 import { ISSUE_LINK_CONFIG } from "./issues.js";
+import { github, GH } from "./github.js";
 
 export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
@@ -31,13 +31,16 @@ export function githubRepository(url) {
   )?.[1];
 }
 
+// A git read left unfinished by a closing copy (its task cancelled) is given up after this.
+const BUSY_STALE_MS = 60000;
+
 /**
- * One observer per sidebar. Git runs on the checkout's machine; gh runs locally,
- * using the person's existing authentication. No helper executable is required.
- * Maps include the machine in their keys so remote paths cannot collide.
- *
- * Each poll asks GitHub one GraphQL query covering every due checkout (see
- * pr-query.js for why), and pauses until the limit resets if GitHub says it's spent.
+ * One observer for every sidebar copy (`prStatus`: module code is shared by copies).
+ * Git runs on the checkout's machine; GitHub is asked by the coordinator (github.js),
+ * one GraphQL query covering every due checkout (see pr-query.js for why) together
+ * with its other asks. Maps include the machine in their keys so remote paths cannot
+ * collide. The PRs found are kept in shared state (gh.prs), so a restart shows them
+ * at once while it asks again.
  */
 export class PRStatusObserver {
   constructor() {
@@ -46,11 +49,29 @@ export class PRStatusObserver {
     this.entries = new Map(); // Checkout key -> last published PRs or error.
     this.repositories = new Map(); // Checkout key -> its GitHub repositories (owner/name).
     this.issues = new Map(); // Checkout key -> issues linked to its branch ("owner/repo#N", git/issues.js).
-    this.viewer = null; // My GitHub login, from each query.
-    this.pausedUntil = 0; // Rate limited: no GitHub queries before this time.
+    this.loaded = false;
+    this.busyAt = 0;
+  }
+
+  /** My GitHub login, from the coordinator's last query. */
+  get viewer() {
+    return github.viewer;
+  }
+
+  // The PRs the last run found. Each still shows only while its branch is checked out.
+  load() {
+    if (this.loaded) return;
+    this.loaded = true;
+    for (const [key, entry] of Object.entries(shared(GH.prs)?.data ?? {}))
+      if (entry && Array.isArray(entry.prs)) this.entries.set(key, entry);
+  }
+
+  save() {
+    github.write(GH.prs, { data: Object.fromEntries(this.entries) });
   }
 
   refresh(places, cx) {
+    this.load();
     this.places = new Map(
       places
         .filter((place) => place.folder)
@@ -60,7 +81,7 @@ export class PRStatusObserver {
     for (const key of this.checked.keys()) if (!this.places.has(key)) this.checked.delete(key);
     for (const key of this.repositories.keys()) if (!this.places.has(key)) this.repositories.delete(key);
     for (const key of this.issues.keys()) if (!this.places.has(key)) this.issues.delete(key);
-    if (this.busy || Date.now() < this.pausedUntil) return;
+    if ((this.busyAt && Date.now() - this.busyAt < BUSY_STALE_MS) || github.paused()) return;
 
     const due = [...this.places].filter(([key, place]) => {
       const last = this.checked.get(key);
@@ -68,7 +89,7 @@ export class PRStatusObserver {
     });
     // checkNew runs frequently. Do not spawn tasks or redraw when nothing is due.
     if (!due.length) return;
-    this.busy = true;
+    const mine = (this.busyAt = Date.now());
     cx.spawn(async (cx) => {
       try {
         const asks = [];
@@ -85,18 +106,18 @@ export class PRStatusObserver {
             this.publish(key, place, { error: error.message });
           }
         }
-        if (asks.length) {
-          let results;
-          try {
-            results = await this.ask(asks.map((a) => a.target));
-          } catch (error) {
-            results = asks.map(() => ({ error: error.message }));
-          }
-          asks.forEach((a, i) => this.publish(a.key, a.place, results[i]));
-        }
+        // The coordinator's next tick sends these with whatever else is due.
+        github.queuePRs(
+          asks.map((a) => a.target),
+          (results) => {
+            asks.forEach((a, i) => this.publish(a.key, a.place, results[i]));
+            this.save();
+          },
+        );
+        this.save();
         cx.notify();
       } finally {
-        this.busy = false;
+        if (this.busyAt === mine) this.busyAt = 0;
       }
     });
   }
@@ -160,31 +181,6 @@ export class PRStatusObserver {
     }
     return repositories.size ? { repositories: [...repositories], branch } : null;
   }
-
-  /** Every target's PRs (or error) from one GraphQL query. */
-  async ask(targets) {
-    const { query, paths } = buildPRQuery(targets);
-    const result = await exec("gh", ["api", "graphql", "-f", `query=${query}`]);
-    let response;
-    try {
-      response = JSON.parse(result.stdout);
-    } catch {
-      // gh prints no JSON when the request itself failed (auth, network, HTTP 403).
-      const message = (result.stderr || "GitHub unavailable; check gh auth login").trim();
-      if (/rate limit/i.test(message)) await this.pause();
-      throw new Error(message);
-    }
-    if ((response.errors ?? []).some((e) => e.type === "RATE_LIMITED" || /rate limit/i.test(e.message)))
-      await this.pause();
-    if (response.data?.viewer?.login) this.viewer = response.data.viewer.login;
-    return readPRResponse(response, targets, paths);
-  }
-
-  // Asking again before the reset only fails again. The REST rate_limit endpoint
-  // is free; without it, wait five minutes.
-  async pause() {
-    const reset = await exec("gh", ["api", "rate_limit", "--jq", ".resources.graphql.reset"]).catch(() => null);
-    const at = Number(reset?.stdout) * 1000;
-    this.pausedUntil = at > Date.now() ? at : Date.now() + 5 * 60000;
-  }
 }
+
+export const prStatus = new PRStatusObserver();

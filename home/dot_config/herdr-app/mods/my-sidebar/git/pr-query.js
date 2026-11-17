@@ -29,6 +29,12 @@ const REPOSITORY = /^([\w.-]+)\/([\w.-]+)$/;
  * holding its answer. Identical requests from several checkouts are asked once.
  */
 export function buildPRQuery(targets) {
+  const { fields, fragments, paths } = buildPRFields(targets);
+  return { query: `query {\n  viewer { login }\n${fields}\n}\n${fragments}`, paths };
+}
+
+/** buildPRQuery's parts, for the coordinator (github.js) to batch with other asks. */
+export function buildPRFields(targets) {
   const repos = new Map(); // repository -> { alias, fields: Map(request -> { alias, text }) }
   const field = (repository, request, text) => {
     const [, owner, name] = REPOSITORY.exec(repository) ?? [];
@@ -59,7 +65,7 @@ export function buildPRQuery(targets) {
         "\n  }",
     )
     .join("\n");
-  return { query: `query {\n  viewer { login }\n${body}\n}\n${PR_FIELDS}`, paths };
+  return { fields: body, fragments: PR_FIELDS, paths };
 }
 
 /** The shape the sidebar always used (gh pr --json): plain arrays, a flat check list. */

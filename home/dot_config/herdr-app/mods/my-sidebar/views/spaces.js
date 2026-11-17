@@ -22,7 +22,8 @@ import {
   readTextFile,
   writeTextFile,
 } from "herdr";
-import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
+import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
+import { github } from "../git/github.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
@@ -30,9 +31,9 @@ import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
 import { spaceGroups, DEFAULT_GROUP, within } from "../git/groups.js";
 import { isArchiving, runArchives } from "../git/archive.js";
 import { READY_KEY, prsDone, warnings } from "../git/ready.js";
-import { TASKS_KEY, REVIEW_QUERY, readReviewResponse, prId, annotate } from "../git/reviews.js";
-import { ISSUE_QUERY, ISSUE_LINKS_KEY, SPACE_ISSUES_KEY, readIssueResponse, issueSpaces } from "../git/issues.js";
-import { GitHubSearch, spaceJobs, runSpaceJobs } from "../git/work-spaces.js";
+import { TASKS_KEY, prId, annotate } from "../git/reviews.js";
+import { ISSUE_LINKS_KEY, SPACE_ISSUES_KEY, issueSpaces } from "../git/issues.js";
+import { spaceJobs, runSpaceJobs } from "../git/work-spaces.js";
 import { runStartRequests } from "../git/start.js";
 import { confirmArchive } from "./space-menu.js";
 import { textWidth, fitsBeside } from "./fit.js";
@@ -102,9 +103,10 @@ export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
 
   init(_props, cx) {
-    this.prObserver = new PRStatusObserver();
-    this.reviews = new GitHubSearch(REVIEW_QUERY, readReviewResponse, "review requests");
-    this.issues = new GitHubSearch(ISSUE_QUERY, readIssueResponse, "assigned issues");
+    // Shared by every copy, as is the GitHub coordinator that asks for them all.
+    this.prObserver = prStatus;
+    this.reviews = github.reviews;
+    this.issues = github.assigned;
     this.settings = DEFAULT_SETTINGS;
     this.applySettings(cx);
     // Repository caches are keyed by [machine, folder], so equal paths on
@@ -177,7 +179,10 @@ export class Spaces {
           this.git[prPlaceKey(s.machine, folder)]?.branch,
       };
     });
-    if (this.settings.pull_request_status) this.prObserver.refresh(places, cx);
+    const prs = this.settings.pull_request_status;
+    if (prs) this.prObserver.refresh(places, cx);
+    // Sends whatever GitHub asks are due, from every mod, as one query.
+    github.tick(cx, { reviews: prs && this.settings.review_requests, assigned: prs && this.settings.assigned_issues });
     this.publishReady(sp, ps, cx);
     if (this.settings.pull_request_status) this.publishTasks(sp, ps, cx);
     const due = this.due(now, sp, ps);
@@ -777,8 +782,6 @@ export class Spaces {
       if (this.linksSeen !== undefined) this.prObserver.recheck();
       this.linksSeen = links;
     }
-    if (reviews) this.reviews.refresh(cx);
-    if (issues) this.issues.refresh(cx);
     const spaceOf = new Map();
     const checkouts = [];
     const issueLinks = [];

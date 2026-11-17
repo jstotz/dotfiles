@@ -2,16 +2,22 @@
 // the right panel. My Sidebar decides which (mods/my-sidebar/git/issues.js): those
 // linked to the space's branch (branch.<b>.herdr-issue: the space menu's "Link
 // issues…", my-sidebar-issues, or Tasks' Start) and those its PR closes. It publishes
-// them per space under SPACE_ISSUES; this reads them from GitHub with one GraphQL
-// query (github.js), again every minute while showing. One issue opens straight to
-// its details; several list first, and a click opens one.
+// them per space under SPACE_ISSUES. This never asks GitHub itself: it writes the refs it
+// wants under WANT (gh.want.issues), again every minute while open, and My Sidebar's
+// GitHub coordinator (mods/my-sidebar/git/github.js) answers under ISSUES (gh.issues).
+// One issue opens straight to its details; several list first, and a click opens one.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { spaces, shared, exec, theme, openOverlay } from "herdr";
-import { buildIssueQuery, readIssues, ago } from "./github.js";
+import { spaces, shared, setShared, theme, openOverlay } from "herdr";
+import { ago } from "./github.js";
 
 const SPACE_ISSUES = "my-sidebar.space-issues";
+const WANT = "gh.want";
+const ISSUES = "gh.issues";
 const REFRESH_MS = 60000;
+// How often to look for a space or link change that needs issues not asked for yet.
+// Not from render: setShared there would redraw again.
+const CHECK_MS = 500;
 const TEXT = { badge: 10, caption: 11, small: 12, body: 13, title: 15 };
 
 const Icon = (name, size = 14) => svg(`mods/my-issues/${name}.svg`).size(size).flex_none();
@@ -20,13 +26,28 @@ const Markdown = (id, text) =>
 
 export default class MyIssues extends View {
   init(_props, cx) {
-    this.issues = {}; // ref -> issue or { error }
     this.asked = ""; // the refs last asked for, joined
-    this.at = 0;
-    this.loading = false;
-    this.error = null;
     this.open = {}; // space id -> the ref opened from its list
+    cx.timer.every(CHECK_MS, (cx) => this.load(cx, false));
     cx.timer.every(REFRESH_MS, (cx) => this.load(cx, true));
+  }
+
+  // The coordinator's answer: ref -> issue or { error }, and the last failure.
+  get cache() {
+    return shared(ISSUES) ?? {};
+  }
+
+  get issues() {
+    return this.cache.data ?? {};
+  }
+
+  get error() {
+    return this.cache.error ?? null;
+  }
+
+  // Asked and not answered yet.
+  get loading() {
+    return (shared(WANT)?.issues?.at ?? 0) > (this.cache.served ?? 0);
   }
 
   place() {
@@ -35,32 +56,15 @@ export default class MyIssues extends View {
     return { space, refs };
   }
 
-  load(cx, force) {
+  // Asks the coordinator for the space's issues when they changed, or when forced (the
+  // minute's refresh, the button). The same refs again wait for that: after a failed
+  // answer, asking at once would ask GitHub every tick.
+  load(_cx, force) {
     const { refs } = this.place();
     const key = refs.join("\n");
-    const missing = refs.some((r) => !this.issues[r]);
-    if (this.loading || !refs.length || (!force && key === this.asked && !missing)) return;
+    if (!refs.length || (!force && key === this.asked)) return;
     this.asked = key;
-    this.loading = true;
-    cx.spawn(async (cx) => {
-      try {
-        const r = await exec("gh", ["api", "graphql", "-f", `query=${buildIssueQuery(refs)}`], { timeout: 30000 });
-        let response;
-        try {
-          response = JSON.parse(r.stdout);
-        } catch {
-          throw new Error((r.stderr || "GitHub unavailable; check gh auth login").trim());
-        }
-        Object.assign(this.issues, readIssues(response, refs));
-        this.error = null;
-      } catch (e) {
-        this.error = String(e.message ?? e);
-      } finally {
-        this.loading = false;
-        this.at = Date.now();
-        cx.notify();
-      }
-    });
+    setShared(WANT, { ...(shared(WANT) ?? {}), issues: { refs, at: Date.now() } });
   }
 
   linkIssues(space) {
@@ -244,8 +248,7 @@ export default class MyIssues extends View {
       );
   }
 
-  render(cx) {
-    this.load(cx, false);
+  render() {
     const t = theme();
     const { space, refs } = this.place();
     const opened = space && refs.includes(this.open[space.id]) ? this.open[space.id] : refs.length === 1 ? refs[0] : null;

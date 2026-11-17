@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ago, buildIssueQuery, readIssues } from '../home/dot_config/herdr-app/mods/my-issues/github.js';
+import { ago } from '../home/dot_config/herdr-app/mods/my-issues/github.js';
+import { buildIssueQuery, readIssues } from '../home/dot_config/herdr-app/mods/my-sidebar/git/issue-details.js';
 
 test('asks for every issue in one query, skipping bad refs', () => {
   const query = buildIssueQuery(['acme/app#1', 'nonsense', 'acme/other#2']);

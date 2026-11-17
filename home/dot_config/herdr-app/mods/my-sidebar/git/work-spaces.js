@@ -1,5 +1,5 @@
-// My tasks on GitHub (PRs I review, issues assigned to me) and the spaces made for
-// them. The sidebar owns both: it polls (GitHubSearch) and runs the jobs the Tasks
+// The spaces made for my tasks on GitHub (PRs I review, issues assigned to me; the
+// coordinator in github.js asks for those). The sidebar runs the jobs the Tasks
 // tab's Start queues (runSpaceJobs). Jobs live in shared state, so every copy of the
 // tab sees them. A job keeps its task (`item`) and its kind:
 //
@@ -15,7 +15,6 @@ import { spaceGroups } from "./groups.js";
 import { spaceName, fillPrompt } from "./reviews.js";
 import { linkIssue } from "./issue-links.js";
 
-export const TASK_POLL_MS = 120000;
 const JOBS = "my-sidebar.space-jobs";
 // A made space stays a job until the sidebar sees its PR or issue, or this long.
 const SETTLE_MS = 120000;
@@ -24,44 +23,6 @@ const KINDS = {
   review: { group: "Reviews", tab: "review", prompt: "review-prompt.md", fallback: "Review {{url}}." },
   issue: { group: "In Design", tab: "plan", prompt: "issue-prompt.md", fallback: "Plan the work for {{url}}." },
 };
-
-/** One GitHub GraphQL search, asked at most every TASK_POLL_MS unless forced. */
-export class GitHubSearch {
-  constructor(query, read, what) {
-    this.query = query;
-    this.read = read; // the answer -> the list; throws GitHub's error
-    this.what = what; // for the log
-    this.list = null; // null until the first answer
-    this.error = null;
-    this.at = 0;
-  }
-
-  /** Asks GitHub again when the last answer is old enough; returns at once. */
-  refresh(cx, force = false) {
-    if (this.busy || (!force && Date.now() - this.at < TASK_POLL_MS)) return;
-    this.busy = true;
-    this.at = Date.now();
-    cx.spawn(async (cx) => {
-      try {
-        const r = await exec("gh", ["api", "graphql", "-f", `query=${this.query}`]);
-        let response;
-        try {
-          response = JSON.parse(r.stdout);
-        } catch {
-          throw new Error((r.stderr || "GitHub unavailable; check gh auth login").trim());
-        }
-        this.list = this.read(response);
-        this.error = null;
-      } catch (e) {
-        this.error = String(e.message ?? e);
-        console.warn(`my-sidebar ${this.what}: ${this.error}`);
-      } finally {
-        this.busy = false;
-        cx.notify();
-      }
-    });
-  }
-}
 
 export const spaceJobs = () => shared(JOBS) ?? {};
 
