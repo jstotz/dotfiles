@@ -6,7 +6,7 @@
 // then follows <app home>/data/my-sidebar/start-results.json until the space is up.
 // So a space started here is the same as one from the Start button: a worktree
 // through Worktrunk (the PR's branch, or a new branch for an issue), a space in the
-// Reviews or Issues group, and Claude with the review or issue prompt.
+// Reviews or In Design group, and Claude with the review or issue prompt.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';

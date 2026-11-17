@@ -9,7 +9,7 @@
 //           with review-prompt.md
 //   issue   `wt switch --create <login-N-slug>` from the default branch (or the branch,
 //           when it's there already), the issue linked to it (branch.<b>.herdr-issue,
-//           git/issues.js), a space in "Issues", Claude with issue-prompt.md
+//           git/issues.js), a space in "In Design", Claude with issue-prompt.md
 import { exec, shared, setShared, spaces, run, notify, readTextFile, appHome } from "herdr";
 import { spaceGroups } from "./groups.js";
 import { spaceName, fillPrompt } from "./reviews.js";
@@ -22,7 +22,7 @@ const SETTLE_MS = 120000;
 
 const KINDS = {
   review: { group: "Reviews", tab: "review", prompt: "review-prompt.md", fallback: "Review {{url}}." },
-  issue: { group: "Issues", tab: "plan", prompt: "issue-prompt.md", fallback: "Plan the work for {{url}}." },
+  issue: { group: "In Design", tab: "plan", prompt: "issue-prompt.md", fallback: "Plan the work for {{url}}." },
 };
 
 /** One GitHub GraphQL search, asked at most every TASK_POLL_MS unless forced. */

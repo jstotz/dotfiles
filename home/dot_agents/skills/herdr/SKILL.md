@@ -32,7 +32,7 @@ terminals. Load its guides from the installed binaries and follow them:
   `my-sidebar-tasks list`. When the user gives you a PR or issue link to start,
   or asks to start their reviews or issues, run `my-sidebar-tasks start
   <link>...`. It does exactly what the tab's Start button does (a Worktrunk
-  worktree, a space in the Reviews or Issues group, Claude with the review or
+  worktree, a space in the Reviews or In Design group, Claude with the review or
   planning prompt) and waits for the space. Don't build these spaces by hand
   with `space.new`.
 - A space works on the GitHub issues linked to its branch, plus those its PR
