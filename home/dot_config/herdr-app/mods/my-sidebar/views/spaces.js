@@ -1,7 +1,7 @@
 // The spaces list: right-aligned branches, nested worktrees and a PR status line.
 // Repository facts follow each space's first terminal.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, Avatar, AvatarImage, AvatarFallback } from "gpui-base";
 import {
   agents,
   spaces,
@@ -24,6 +24,7 @@ import {
 } from "herdr";
 import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { github } from "../git/github.js";
+import { favicons } from "../git/favicons.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
@@ -96,6 +97,8 @@ const SIDE_MIN = 48;
 // A wrapped name's lines: the text's line height, and the box its icons sit in so they
 // line up with the first line.
 const NAME_LINE = 18;
+// localStorage key for the last run's Git reads (see loadGitCache).
+const GIT_CACHE = "git.cache";
 // "#1098" in a space's name, not inside a word or a URL ("a#1", "&#38;", "/#2").
 const ISSUE_REF = /(?<![\w&/#])#([1-9][0-9]*)\b/g;
 
@@ -115,6 +118,10 @@ export class Spaces {
     this.checked = {}; // Checkout key -> last Git read time.
     this.unsure = new Set(); // Transient failures, eligible for retry.
     this.pending = new Set(); // Deduplicated queue for the single Git reader.
+    // The last run's reads, so rows start nested with their icons instead of
+    // rearranging as each read lands. Each is reread before anything acts on it.
+    this.stale = new Set();
+    this.loadGitCache();
 
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
@@ -181,6 +188,7 @@ export class Spaces {
     });
     const prs = this.settings.pull_request_status;
     if (prs) this.prObserver.refresh(places, cx);
+    favicons.want(Object.values(this.git).map((g) => g?.repo), cx);
     // Sends whatever GitHub asks are due, from every mod, as one query.
     github.tick(cx, { reviews: prs && this.settings.review_requests, assigned: prs && this.settings.assigned_issues });
     this.publishReady(sp, ps, cx);
@@ -198,7 +206,7 @@ export class Spaces {
     for (const space of spaceList) places[space.id] = checkoutKey(space, paneList);
     const used = new Set(Object.values(places).filter((key) => JSON.parse(key)[1]));
     this.forget(used);
-    const due = new Set([...used].filter((key) => !(key in this.git)));
+    const due = new Set([...used].filter((key) => !(key in this.git) || this.stale.has(key)));
 
     this.addChangedBranches(due, now, spaceList, paneList, places);
     this.addRevisited(due, places, used);
@@ -298,6 +306,7 @@ export class Spaces {
         for (const key of keys) await this.check(key, cx);
       }
       this.refreshing = false;
+      this.saveGitCache();
       cx.notify();
     });
   }
@@ -312,10 +321,38 @@ export class Spaces {
     try {
       const info = await readCheckout(cwd, on);
       this.git[key] = info;
+      this.stale.delete(key);
       if (info && !on) this.watch(JSON.parse(info.repo)[1], cx);
     } catch {
       this.git[key] ??= null;
       this.unsure.add(key);
+    }
+  }
+
+  loadGitCache() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(GIT_CACHE) ?? "{}");
+      for (const [key, info] of Object.entries(saved ?? {})) {
+        if (info !== null && typeof info !== "object") continue;
+        this.git[key] = info;
+        this.stale.add(key);
+      }
+    } catch {
+      /* Ignore an invalid cache: every place is read afresh. */
+    }
+  }
+
+  // Only confirmed reads: a place still unread keeps what the last run saved.
+  saveGitCache() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(GIT_CACHE) ?? "{}") ?? {};
+      for (const key of Object.keys(saved)) if (!(key in this.git)) delete saved[key];
+      for (const [key, info] of Object.entries(this.git)) {
+        if (!this.stale.has(key) && !this.unsure.has(key)) saved[key] = info;
+      }
+      localStorage.setItem(GIT_CACHE, JSON.stringify(saved));
+    } catch {
+      /* Caching is a convenience; the next run reads everything. */
     }
   }
 
@@ -351,6 +388,7 @@ export class Spaces {
       delete this.git[k];
       delete this.checked[k];
       this.unsure.delete(k);
+      this.stale.delete(k);
     }
     const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
     for (const [repo, pending] of this.watching) {
@@ -724,7 +762,8 @@ export class Spaces {
     if (busy.has(w.id) || isArchiving(w.id)) return null;
     const key = checkoutKey(w, ps);
     const g = this.git[key];
-    if (!g?.linked) return null;
+    // A cached read could hide new uncommitted changes: wait for a fresh one.
+    if (!g?.linked || this.stale.has(key)) return null;
     const prs = this.checkoutStatus(w, ps)?.prs ?? [];
     const reason = prsDone(prs, this.prObserver.viewer);
     if (!reason) return null;
@@ -1292,20 +1331,30 @@ export class Spaces {
       .child(`#${number}`);
   }
 
+  // The repo's favicon from its main branch when it has one (git/favicons.js), else its
+  // first letter on the space's color, which also stands in while the image loads.
   avatar(w, t) {
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (AVATAR_COLORS[color] ?? t[color]);
-    return h_flex()
+    const letter = (el) =>
+      el
+        .rounded(5)
+        .bg(fill)
+        .items_center()
+        .justify_center()
+        .text_size(TEXT.avatar)
+        .font_bold()
+        .text_color("#ffffff")
+        .child([...w.name][0]?.toUpperCase() ?? "?");
+    const icon = favicons.path(this.git[checkoutKey(w, panes())]?.repo);
+    if (!icon) return letter(h_flex().size(18).flex_none());
+    return Avatar.new()
       .size(18)
       .flex_none()
-      .rounded(5)
-      .bg(fill)
-      .items_center()
-      .justify_center()
-      .text_size(TEXT.avatar)
-      .font_bold()
-      .text_color("#ffffff")
-      .child([...w.name][0]?.toUpperCase() ?? "?");
+      .rounded(4)
+      .overflow_hidden()
+      .image(AvatarImage.new(icon).size_full())
+      .fallback(letter(AvatarFallback.new().flex().size_full()));
   }
 
   compact({ w, i }, t) {
