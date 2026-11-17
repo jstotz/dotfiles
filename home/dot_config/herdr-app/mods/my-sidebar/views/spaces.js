@@ -95,6 +95,8 @@ const SIDE_MIN = 48;
 // A wrapped name's lines: the text's line height, and the box its icons sit in so they
 // line up with the first line.
 const NAME_LINE = 18;
+// "#1098" in a space's name, not inside a word or a URL ("a#1", "&#38;", "/#2").
+const ISSUE_REF = /(?<![\w&/#])#([1-9][0-9]*)\b/g;
 
 export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
@@ -1198,7 +1200,7 @@ export class Spaces {
               .whitespace_normal()
               .line_height(`${NAME_LINE}px`)
               .text_color(t.foreground)
-              .child(w.name),
+              .child(this.spaceName(w, t, true)),
           )
           .when(trailing.length > 0, (el) =>
             el.child(h_flex().h(NAME_LINE).flex_none().gap(5).items_center().children(trailing)),
@@ -1231,9 +1233,60 @@ export class Spaces {
       .when(!worktree, (el) => el.child(this.avatar(w, t)))
       .when(pinned, (el) => el.child(Icon("pin", 12).text_color(t.dim).tooltip("Pinned in its group")))
       // Whole: a name that wouldn't fit beside the branch's minimum wraps instead (wraps).
-      .child(div().flex_none().text_color(t.foreground).child(w.name))
+      .child(div().flex_none().text_color(t.foreground).child(this.spaceName(w, t, false)))
       .child(this.branchName(g, w.name, t))
       .child(this.gitTail(g, w.active, t, w));
+  }
+
+  // The name, its "#1098"s Cmd-clicking open that issue or PR in the space's repo:
+  // its PR's, else its first GitHub remote. Laid out word by word only when it has
+  // one, a space's width apart, wrapping at words in a wrapped title.
+  spaceName(w, t, wrap) {
+    const name = w.name;
+    if (!name.includes("#")) return name;
+    const repository = this.checkoutPRs(w)[0]?.repository ?? this.prObserver.repositories.get(checkoutKey(w, panes()))?.[0];
+    if (!repository || !new RegExp(ISSUE_REF.source).test(name)) return name;
+    const words = name.split(/\s+/).filter(Boolean).map((word, i) => {
+      const parts = [];
+      let at = 0;
+      for (const m of word.matchAll(ISSUE_REF)) {
+        if (m.index > at) parts.push(word.slice(at, m.index));
+        parts.push(this.issueRef(w, repository, m[1], `${i}-${m.index}`, t));
+        at = m.index + m[0].length;
+      }
+      if (at < word.length) parts.push(word.slice(at));
+      return h_flex().flex_none().children(parts);
+    });
+    return h_flex()
+      .min_w(0)
+      .gap_x(textWidth(" ", TEXT.body))
+      .when(wrap, (el) => el.flex_wrap())
+      .children(words);
+  }
+
+  issueRef(w, repository, number, at, t) {
+    const url = `https://github.com/${repository}/issues/${number}`;
+    const shortcut = window().platform === "macos" ? "Cmd" : "Ctrl";
+    return div()
+      .id(`space-issue-link-${w.id}-${at}`)
+      .cursor_pointer()
+      .hover((s) => s.underline())
+      .tooltip(`${repository}#${number}\n${url}\n${shortcut}-click to open`)
+      .on_mouse_down("left", (event, cx) => {
+        if (!this.isPRLinkClick(event)) return;
+        cx.stop_propagation();
+        this.pressed = null;
+        this.over = null;
+      })
+      .on_mouse_up("left", (event, cx) => {
+        if (this.isPRLinkClick(event)) cx.stop_propagation();
+      })
+      .on_click((event, cx) => {
+        if (!this.isPRLinkClick(event)) return;
+        cx.stop_propagation();
+        cx.open_url(url);
+      })
+      .child(`#${number}`);
   }
 
   avatar(w, t) {
