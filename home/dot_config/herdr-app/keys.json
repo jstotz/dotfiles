@@ -65,6 +65,7 @@
     "cmd-r": "my-sidebar.review",
     "cmd-g": "my-sidebar.prs",
     "cmd-shift-r": "mod.open:revive",
+    "cmd-shift-t": "mod.open:my-reopen",
     "cmd-m": "window.minimize"
   },
   "terminal": {
