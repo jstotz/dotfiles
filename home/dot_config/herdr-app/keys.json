@@ -4,6 +4,7 @@
     "cmd-h": "app.hide",
     "cmd-alt-h": "app.hide_others",
     "cmd-t": "tab.new",
+    "cmd-alt-t": {"command": "tab.new", "args": {"argv": ["claude"]}},
     "cmd-w": "pane.close",
     "ctrl-tab": "tab.next",
     "ctrl-shift-tab": "tab.prev",
