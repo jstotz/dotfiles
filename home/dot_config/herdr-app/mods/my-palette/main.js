@@ -106,7 +106,9 @@ const MOD_ENTRIES = [
   { name: "my-sidebar.review", args: {}, group: "Review", title: "Review changes", words: "changes diff code review my-review panel" },
   { name: "my-sidebar.prs", args: {}, group: "Review", title: "Pull requests", words: "pr pull request github branch-pr checks merge" },
   { name: "my-sidebar.artifacts", args: {}, group: "Review", title: "Artifacts", words: "artifacts claude docs pages agents space" },
-  { name: "my-sidebar.reviews", args: {}, group: "Review", title: "Reviews", words: "reviews review requests requested pr pull request reviewer assigned worktree space" },
+  { name: "my-sidebar.tasks", args: {}, group: "Review", title: "Tasks", words: "tasks reviews review requests requested pr pull request reviewer issues assigned worktree space todo" },
+  { name: "my-sidebar.issues", args: {}, group: "Review", title: "Issues", words: "issues issue github linked space plan panel" },
+  { name: "my-sidebar.link-issues", args: {}, group: "Review", title: "Link issues to this space", words: "link issues issue github branch space" },
   { name: "my-sidebar.archive-ready", args: {}, group: "Spaces", title: "Archive ready spaces", words: "archive done merged approved worktree cleanup clean up wt" },
 ];
 

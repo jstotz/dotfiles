@@ -1,6 +1,6 @@
 // My Sidebar, from munza/herdr-mods' Better Sidebar 3.3.0: spaces, agents, both in one
 // block (lists), a footer, a right panel toggle, the space and group menus with
-// their name prompt, the parent picker, the archive confirmation, the ready-to-archive list, and the Worktrunk new-worktree dialog. A layout or overlay puts one copy per block, and `view` picks the part.
+// their name prompt, the parent picker, the archive confirmation, the ready-to-archive list, the issue links dialog, and the Worktrunk new-worktree dialog. A layout or overlay puts one copy per block, and `view` picks the part.
 import { View } from "gpui-kit";
 import { props } from "herdr";
 import { Spaces } from "./views/spaces.js";
@@ -14,6 +14,7 @@ import { SpacePicker } from "./views/space-picker.js";
 import { ArchiveConfirm } from "./views/archive-confirm.js";
 import { ArchiveReady } from "./views/archive-ready.js";
 import { WorktreeNew } from "./views/worktree-new.js";
+import { IssueLink } from "./views/issue-link.js";
 
 const PARTS = {
   lists: Lists,
@@ -27,6 +28,7 @@ const PARTS = {
   "archive-confirm": ArchiveConfirm,
   "archive-ready": ArchiveReady,
   "worktree-new": WorktreeNew,
+  "issue-link": IssueLink,
 };
 
 export default class BetterSidebar extends View {

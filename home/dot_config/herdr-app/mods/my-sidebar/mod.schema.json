@@ -92,7 +92,13 @@
         },
         "review_requests": {
           "title": "Review requests",
-          "description": "The Reviews tab: the open PRs that ask for your review or that you've reviewed, with a count of requests that have no space yet, and Start to make one (a worktree, and Claude with review-prompt.md). Needs Pull request status, and Spaces and agents in tabs.",
+          "description": "In the Tasks tab: the open PRs that ask for your review or that you've reviewed, and Start to make a space for one (a worktree, and Claude with review-prompt.md). A waiting request fills the tab's count. Needs Pull request status, and Spaces and agents in tabs.",
+          "type": "boolean",
+          "default": true
+        },
+        "assigned_issues": {
+          "title": "Assigned issues",
+          "description": "In the Tasks tab: the open issues assigned to you, and Start to make a space for one (a new branch, and Claude with issue-prompt.md to plan it with you). Spaces link to issues through their branch (Link issues… in the space menu, or my-sidebar-issues) and through the issues their PR closes. Needs Pull request status, and Spaces and agents in tabs.",
           "type": "boolean",
           "default": true
         }

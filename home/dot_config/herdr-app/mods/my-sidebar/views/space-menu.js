@@ -1,5 +1,5 @@
 // Right-click menus, opened as popups: a space's (Herdr's own items plus moving it
-// between groups and pinning it) and a group heading's (rename, reorder, delete).
+// between groups, pinning it and linking issues to its branch) and a group heading's (rename, reorder, delete).
 // ↑/↓ move, Enter runs, Esc closes.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -27,6 +27,11 @@ function prompt(props) {
 
 function pickParent(space) {
   openOverlay({ mod: "my-sidebar", kind: "dialog", width: 380, height: 460, props: { view: "space-picker", space } });
+}
+
+// The issues its branch works on (issue-link.js).
+export function linkIssues(space) {
+  openOverlay({ mod: "my-sidebar", kind: "dialog", width: 460, height: 480, props: { view: "issue-link", space } });
 }
 
 // Through Worktrunk, so the repository's hooks run (worktree-new.js).
@@ -89,6 +94,7 @@ export class SpaceMenu {
         ? [
             ["New worktree", "git-branch", () => newWorktree(id)],
             ["Open worktree", "git-branch", () => worktreeDialog({ space: id, action: "open" })],
+            ["Link issues…", "issue", () => linkIssues(id)],
           ]
         : []),
       ...(this.git === "linked"

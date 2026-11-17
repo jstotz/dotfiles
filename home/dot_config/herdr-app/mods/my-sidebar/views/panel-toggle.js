@@ -4,15 +4,21 @@
 // otherwise My Files' cmd-e (the Files tab with the tab's nvim). And `review` (cmd-r):
 // opens the panel on the Changes tab with My Review holding the keyboard, or,
 // when it holds the keyboard already, hides the panel again. And `prs` (cmd-g):
-// the Branch PR tab, shown or hidden; `artifacts` likewise for My Artifacts. And
-// `archive-ready`: the list of spaces ready to archive. And `reviews`: the
-// sidebar's Reviews tab.
+// the Branch PR tab, shown or hidden; `issues` and `artifacts` likewise for My Issues
+// and My Artifacts. And `archive-ready`: the list of spaces ready to archive. And
+// `tasks`: the sidebar's Tasks tab. And `link-issues`: the space on screen's Link
+// issues dialog. And `start-task:<id>:<link>`: Start for any PR or issue, from
+// my-sidebar-tasks (git/start.js). And `issues-changed`: an issue was linked or
+// unlinked outside Herdr (my-sidebar-issues), so the sidebar reads the links again.
 import { h_flex } from "gpui-base";
-import { theme, run, props, layout, nextCommand, setShared } from "herdr";
+import { theme, run, props, layout, nextCommand, setShared, spaces } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { openArchiveReady } from "./archive-ready.js";
+import { linkIssues } from "./space-menu.js";
+import { fileStartRequest } from "../git/start.js";
 import { SHOW_TAB_KEY } from "./lists.js";
+import { ISSUE_LINKS_KEY } from "../git/issues.js";
 
 export class PanelToggle {
   init(_props, cx) {
@@ -24,8 +30,14 @@ export class PanelToggle {
         else if (command === "review") await this.review(cx);
         else if (command === "prs") this.tab("pull-requests");
         else if (command === "artifacts") this.tab("artifacts");
+        else if (command === "issues") this.tab("issues");
         else if (command === "archive-ready") openArchiveReady();
-        else if (command === "reviews") setShared(SHOW_TAB_KEY, { tab: "reviews", at: Date.now() });
+        else if (command === "tasks") setShared(SHOW_TAB_KEY, { tab: "tasks", at: Date.now() });
+        else if (command.startsWith("start-task:")) fileStartRequest(command);
+        else if (command === "link-issues") {
+          const space = spaces().find((s) => s.active);
+          if (space) linkIssues(space.id);
+        } else if (command === "issues-changed") setShared(ISSUE_LINKS_KEY, Date.now());
       }
     });
   }

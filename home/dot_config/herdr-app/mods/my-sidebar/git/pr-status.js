@@ -2,6 +2,7 @@
 // from space rendering so frequent redraws never launch Git or GitHub commands.
 import { exec } from "herdr";
 import { buildPRQuery, readPRResponse } from "./pr-query.js";
+import { ISSUE_LINK_CONFIG } from "./issues.js";
 
 export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
@@ -44,6 +45,7 @@ export class PRStatusObserver {
     this.checked = new Map(); // Checkout key -> last attempt time and branch.
     this.entries = new Map(); // Checkout key -> last published PRs or error.
     this.repositories = new Map(); // Checkout key -> its GitHub repositories (owner/name).
+    this.issues = new Map(); // Checkout key -> issues linked to its branch ("owner/repo#N", git/issues.js).
     this.viewer = null; // My GitHub login, from each query.
     this.pausedUntil = 0; // Rate limited: no GitHub queries before this time.
   }
@@ -57,6 +59,7 @@ export class PRStatusObserver {
     for (const key of this.entries.keys()) if (!this.places.has(key)) this.entries.delete(key);
     for (const key of this.checked.keys()) if (!this.places.has(key)) this.checked.delete(key);
     for (const key of this.repositories.keys()) if (!this.places.has(key)) this.repositories.delete(key);
+    for (const key of this.issues.keys()) if (!this.places.has(key)) this.issues.delete(key);
     if (this.busy || Date.now() < this.pausedUntil) return;
 
     const due = [...this.places].filter(([key, place]) => {
@@ -73,7 +76,7 @@ export class PRStatusObserver {
           if (!this.isCurrent(key, place)) continue;
           this.checked.set(key, { at: Date.now(), branch: place.branch });
           try {
-            const target = await this.target(place);
+            const target = await this.target(place, key);
             // Which repositories each checkout holds, for making review worktrees.
             this.repositories.set(key, target ? (target.repositories ?? [target.repository]) : []);
             if (target) asks.push({ key, place, target });
@@ -98,6 +101,11 @@ export class PRStatusObserver {
     });
   }
 
+  /** Asks again for every checkout on the next refresh: a link changed. */
+  recheck() {
+    this.checked.clear();
+  }
+
   // A lookup may finish after navigation or a branch switch. Publish only if
   // the caller's checkout snapshot still describes a tracked space.
   isCurrent(key, place) {
@@ -118,8 +126,11 @@ export class PRStatusObserver {
     });
   }
 
-  /** What to ask GitHub for this checkout, from its git: a bound PR, its branch's PRs, or nothing. */
-  async target(place) {
+  /**
+   * What to ask GitHub for this checkout, from its git: a bound PR, its branch's PRs, or
+   * nothing. Also notes the issues linked to its branch under `key`.
+   */
+  async target(place, key) {
     const git = (args) =>
       exec("git", ["--no-optional-locks", ...args], { cwd: place.folder, on: place.machine });
     const head = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -128,6 +139,9 @@ export class PRStatusObserver {
       throw new Error("Cannot read checkout branch");
     }
     const branch = head.stdout.trim();
+    const links = await git(["config", "--get-all", `branch.${branch}.${ISSUE_LINK_CONFIG}`]);
+    if (links.code === 0 || links.code === 1)
+      this.issues.set(key, (links.stdout ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
     // Explicit worktree bindings survive local branch renames and take
     // precedence over guessing a PR from matching head branch names.
     const association = await git(["config", "--get", `branch.${branch}.herdr-pr`]);

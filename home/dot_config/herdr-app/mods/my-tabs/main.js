@@ -131,9 +131,9 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    // my-tabs: the Branch PR tab too, when the layout has it.
-    const hasPRs = Boolean(find(root, "pull-requests")), hasArtifacts = Boolean(find(root, "artifacts"));
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), ...(hasPRs ? ["pull-requests"] : []), ...(hasArtifacts ? ["artifacts"] : [])];
+    // my-tabs: the Branch PR, My Issues and My Artifacts tabs too, when the layout has them.
+    const hasPRs = Boolean(find(root, "pull-requests")), hasIssues = Boolean(find(root, "issues")), hasArtifacts = Boolean(find(root, "artifacts"));
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), ...(hasPRs ? ["pull-requests"] : []), ...(hasIssues ? ["issues"] : []), ...(hasArtifacts ? ["artifacts"] : [])];
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
@@ -155,6 +155,7 @@ export default class Tabs extends View {
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(hasPRs, el => el.child(panelButton("pull-requests", "PRs", "mods/branch-pr/icons/pull-request.svg")))
+      .when(hasIssues, el => el.child(panelButton("issues", "Issues", "mods/my-issues/issue.svg")))
       .when(hasArtifacts, el => el.child(panelButton("artifacts", "Artifacts", "mods/my-artifacts/artifact.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/my-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/my-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))

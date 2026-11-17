@@ -1,14 +1,15 @@
 // The PRs I review, and the spaces that hold them. Pure: no Herdr imports, so
 // tests/my-sidebar-reviews.test.ts runs it under bun.
 //
-// review-spaces.js asks GitHub for them; the sidebar matches them to the PRs its
-// spaces track (pr-status.js) and publishes the list under REVIEWS_KEY, which the
-// Reviews tab (views/reviews.js) draws. Two sections:
+// work-spaces.js asks GitHub for them; the sidebar matches them to the PRs its
+// spaces track (pr-status.js) and publishes them with my assigned issues
+// (issues.js) under TASKS_KEY, which the Tasks tab (views/tasks.js) draws.
+// Reviews come in two sections:
 //   requested  open PRs that ask me, by name, for a review (drafts wait)
 //   reviewed   open PRs I've reviewed that no longer ask me: GitHub drops a request
 //              once I review, and their spaces should stay a click away until they close
 
-export const REVIEWS_KEY = "my-sidebar.reviews";
+export const TASKS_KEY = "my-sidebar.tasks";
 
 const OPEN = "is:open is:pr archived:false";
 export const REQUESTED_SEARCH = `${OPEN} draft:false user-review-requested:@me`;
@@ -36,10 +37,12 @@ export const prId = (repository, number) => `${String(repository).toLowerCase()}
 
 const same = (a, b) => Boolean(a && b) && a.toLowerCase() === b.toLowerCase();
 
-function readNode(n, section, me) {
+/** A PR from GitHub as a review task. `me`: my login, to find my latest review. */
+export function readReviewNode(n, section, me) {
   const mine = (n.latestReviews?.nodes ?? []).find((r) => same(r.author?.login, me));
   return {
     id: prId(n.repository.nameWithOwner, n.number),
+    kind: "review",
     section,
     repository: n.repository.nameWithOwner,
     number: n.number,
@@ -61,7 +64,7 @@ export function readReviewResponse(response) {
   const take = (search, section) =>
     (search?.nodes ?? [])
       .filter((n) => n?.number && n.repository?.nameWithOwner)
-      .map((n) => readNode(n, section, me))
+      .map((n) => readReviewNode(n, section, me))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const requested = take(data.requested, "requested");
   // Asked again after I reviewed: it's requested, not reviewed.
@@ -84,7 +87,7 @@ export function checkoutFor(repository, checkouts) {
 }
 
 /**
- * Each PR with what the Reviews tab needs: `space`, the id of the space tracking it
+ * Each task (PR or issue) with what the Tasks tab needs: `space`, the id of the space tracking it
  * (`spaceOf`, a Map of prId to space id), or else `checkout`, where Start would make
  * its worktree. `job` is a space being made for it (`jobs`, prId to job state).
  */
@@ -97,8 +100,8 @@ export function annotate(prs, spaceOf, jobs, checkouts) {
   }));
 }
 
-/** The tab's indicator: requested PRs with no space and none being made. */
-export const waiting = (list) => list.filter((r) => r.section === "requested" && !r.space && !r.job).length;
+/** To do: requested reviews and assigned issues with no space and none being made. */
+export const toDo = (list) => list.filter((r) => r.section !== "reviewed" && !r.space && !r.job);
 
 /** The new space's name: "#12 Title", whole (the sidebar wraps a long name). */
 export const spaceName = (pr) => `#${pr.number} ${pr.title}`.trim();

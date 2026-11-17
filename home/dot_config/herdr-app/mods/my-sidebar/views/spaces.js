@@ -30,8 +30,10 @@ import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
 import { spaceGroups, DEFAULT_GROUP, within } from "../git/groups.js";
 import { isArchiving, runArchives } from "../git/archive.js";
 import { READY_KEY, prsDone, warnings } from "../git/ready.js";
-import { REVIEWS_KEY, prId, annotate } from "../git/reviews.js";
-import { ReviewRequests, reviewJobs, runReviewSpaces } from "../git/review-spaces.js";
+import { TASKS_KEY, REVIEW_QUERY, readReviewResponse, prId, annotate } from "../git/reviews.js";
+import { ISSUE_QUERY, ISSUE_LINKS_KEY, SPACE_ISSUES_KEY, readIssueResponse, issueSpaces } from "../git/issues.js";
+import { GitHubSearch, spaceJobs, runSpaceJobs } from "../git/work-spaces.js";
+import { runStartRequests } from "../git/start.js";
 import { confirmArchive } from "./space-menu.js";
 import { textWidth, fitsBeside } from "./fit.js";
 
@@ -46,11 +48,13 @@ const connector = (i, n) => (i === n - 1 ? "└" : "├");
 const GIT_FALLBACK_MS = 15000;
 // Preferences a person may change in the installed mod.json under `settings`.
 // `combined` is read by the lists view: tabs, or spaces above agents.
-// `review_requests` needs `pull_request_status`: it tells which PRs have spaces.
+// `review_requests` and `assigned_issues` (the Tasks tab) need `pull_request_status`:
+// it tells which PRs and issues have spaces.
 const DEFAULT_SETTINGS = {
   git: { retry_after: "15s" },
   pull_request_status: true,
   review_requests: true,
+  assigned_issues: true,
   combined: true,
 };
 
@@ -87,7 +91,8 @@ export class Spaces {
 
   init(_props, cx) {
     this.prObserver = new PRStatusObserver();
-    this.reviews = new ReviewRequests();
+    this.reviews = new GitHubSearch(REVIEW_QUERY, readReviewResponse, "review requests");
+    this.issues = new GitHubSearch(ISSUE_QUERY, readIssueResponse, "assigned issues");
     this.settings = DEFAULT_SETTINGS;
     this.applySettings(cx);
     // Repository caches are keyed by [machine, folder], so equal paths on
@@ -162,7 +167,7 @@ export class Spaces {
     });
     if (this.settings.pull_request_status) this.prObserver.refresh(places, cx);
     this.publishReady(sp, ps, cx);
-    if (this.settings.pull_request_status && this.settings.review_requests) this.publishReviews(sp, ps, cx);
+    if (this.settings.pull_request_status) this.publishTasks(sp, ps, cx);
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
@@ -746,36 +751,110 @@ export class Spaces {
       .catch((e) => console.warn(`my-sidebar ready.json: ${e.message ?? e}`));
   }
 
-  // ── Reviews ───────────────────────────────────────────────────────────────
+  // ── Tasks ─────────────────────────────────────────────────────────────────
 
-  // The PRs I review, each with the space tracking it (or where Start would make its
-  // worktree), for the Reviews tab; also runs the spaces that tab asked for.
-  publishReviews(sp, ps, cx) {
-    this.reviews.refresh(cx);
+  // My tasks for the Tasks tab: the PRs I review and the issues assigned to me, each
+  // with the space holding it (or where Start would make its worktree). Also each
+  // space's issues for the Issues panel, and runs the spaces the tab asked for.
+  publishTasks(sp, ps, cx) {
+    const { review_requests: reviews, assigned_issues: issues } = this.settings;
+    // A link changed (Link issues…, my-sidebar-issues, Start): read every checkout again.
+    const links = shared(ISSUE_LINKS_KEY) ?? 0;
+    if (links !== this.linksSeen) {
+      if (this.linksSeen !== undefined) this.prObserver.recheck();
+      this.linksSeen = links;
+    }
+    if (reviews) this.reviews.refresh(cx);
+    if (issues) this.issues.refresh(cx);
     const spaceOf = new Map();
     const checkouts = [];
+    const issueLinks = [];
+    const spaceCheckouts = [];
     for (const w of sp) {
       const key = checkoutKey(w, ps);
       const [machine, folder] = JSON.parse(key);
       const linked = Boolean(this.git[key]?.linked);
       checkouts.push({ folder, machine, repositories: this.prObserver.repositories.get(key) ?? [], linked });
+      const prs = this.prObserver.entries.get(key)?.prs ?? [];
       // A worktree beats the main checkout when both are on the PR's branch.
-      for (const pr of this.prObserver.entries.get(key)?.prs ?? []) {
+      for (const pr of prs) {
         const id = prId(pr.repository, pr.number);
         if (!spaceOf.has(id) || linked) spaceOf.set(id, w.id);
       }
+      // Its issues: linked to its branch, then closed by its PR.
+      const refs = [...(this.prObserver.issues.get(key) ?? []), ...prs.flatMap((pr) => pr.closes ?? [])];
+      if (refs.length) issueLinks.push({ space: w.id, linked, issues: refs });
+      spaceCheckouts.push({
+        space: w.id,
+        name: w.name,
+        folder,
+        machine: machine ?? null,
+        branch: this.git[key]?.branch ?? null,
+        linked: this.prObserver.issues.get(key) ?? [],
+        closed: prs.flatMap((pr) => (pr.closes ?? []).map((ref) => ({ ref, pr: pr.number }))),
+      });
     }
-    runReviewSpaces(new Set(spaceOf.keys()), cx);
-    // Until every space's PRs are known, a PR with a space could look like it has none.
+    if (!checking()) this.writeSpaces(spaceCheckouts);
+    const byIssue = issueSpaces(issueLinks);
+    for (const [id, space] of byIssue.spaceOf) if (!spaceOf.has(id)) spaceOf.set(id, space);
+    const spaceIssues = JSON.stringify(byIssue.bySpace);
+    if (spaceIssues !== this.spaceIssuesText) {
+      this.spaceIssuesText = spaceIssues;
+      setShared(SPACE_ISSUES_KEY, byIssue.bySpace);
+    }
+    runSpaceJobs(new Set(spaceOf.keys()), cx);
+    // Until every space's PRs are known, a task with a space could look like it has none.
     const places = [...this.prObserver.places.keys()];
     if (!places.every((key) => this.prObserver.entries.has(key))) return;
-    if (!this.reviews.list && !this.reviews.error) return;
-    const list = annotate(this.reviews.list ?? [], spaceOf, reviewJobs(), checkouts);
-    const value = { list, error: this.reviews.error, updated: this.reviews.at };
+    const listed = [...(this.reviews.list ?? []), ...(this.issues.list ?? [])];
+    runStartRequests({ spaceOf, checkouts, listed }, cx);
+    const polls = [reviews && this.reviews, issues && this.issues].filter(Boolean);
+    if (!polls.length || polls.some((p) => !p.list && !p.error)) return;
+    const list = annotate(
+      polls.flatMap((p) => p.list ?? []),
+      spaceOf,
+      spaceJobs(),
+      checkouts,
+    );
+    const errors = polls.map((p) => p.error).filter(Boolean);
+    const value = { list, error: errors.join("\n") || null, updated: Math.max(...polls.map((p) => p.at)) };
     const text = JSON.stringify(value);
-    if (text === this.reviewsText) return;
-    this.reviewsText = text;
-    setShared(REVIEWS_KEY, value);
+    if (text === this.tasksText) return;
+    this.tasksText = text;
+    setShared(TASKS_KEY, value);
+    if (!checking()) this.writeTasks(value);
+  }
+
+  // Each space's checkout and issues for my-sidebar-issues (agents, scripts):
+  // <app home>/data/my-sidebar/spaces.json. The checkout is its first terminal's
+  // folder (checkouts.js), which a space's own `folder` in `herdr-app ls` may not be.
+  writeSpaces(list) {
+    const text = JSON.stringify(list);
+    if (text === this.spacesText) return;
+    this.spacesText = text;
+    const folder = `${appHome()}/data/my-sidebar`;
+    const file = `${folder}/spaces.json`;
+    const body = `${JSON.stringify({ updated: new Date().toISOString(), spaces: list }, null, 2)}\n`;
+    this.spaceWrites = (this.spaceWrites ?? exec("mkdir", ["-p", folder]))
+      .then(async () => writeTextFile(file, body, await readTextFile(file)))
+      .catch((e) => console.warn(`my-sidebar spaces.json: ${e.message ?? e}`));
+  }
+
+  // The list for my-sidebar-tasks (agents, scripts): <app home>/data/my-sidebar/tasks.json.
+  writeTasks({ list, error }) {
+    const folder = `${appHome()}/data/my-sidebar`;
+    const file = `${folder}/tasks.json`;
+    const name = (id) => spaces().find((s) => s.id === id)?.name ?? null;
+    const tasks = list.map(({ checkout, job, ...t }) => ({
+      ...t,
+      spaceName: t.space ? name(t.space) : null,
+      starting: Boolean(job),
+      startable: Boolean(checkout), // an open space has its repository checked out
+    }));
+    const text = `${JSON.stringify({ updated: new Date().toISOString(), error, tasks }, null, 2)}\n`;
+    this.taskWrites = (this.taskWrites ?? exec("mkdir", ["-p", folder]))
+      .then(async () => writeTextFile(file, text, await readTextFile(file)))
+      .catch((e) => console.warn(`my-sidebar tasks.json: ${e.message ?? e}`));
   }
 
   // Ready to archive, in place of the PR badge: the archive icon (click: the

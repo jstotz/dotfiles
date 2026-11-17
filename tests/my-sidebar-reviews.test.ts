@@ -5,7 +5,7 @@ import {
   fillPrompt,
   readReviewResponse,
   spaceName,
-  waiting,
+  toDo,
 } from '../home/dot_config/herdr-app/mods/my-sidebar/git/reviews.js';
 
 const node = (number: number, updatedAt: string, repo = 'Acme/App', reviews: { author: { login: string }; state: string }[] = []) => ({
@@ -35,7 +35,7 @@ test('reads requested PRs, then reviewed ones, each newest first', () => {
     ['reviewed', 6],
     ['reviewed', 5],
   ]);
-  expect(list[0]).toMatchObject({ id: 'acme/app#2', repository: 'Acme/App', branch: 'branch-2', author: 'someone', review: null });
+  expect(list[0]).toMatchObject({ id: 'acme/app#2', kind: 'review', repository: 'Acme/App', branch: 'branch-2', author: 'someone', review: null });
   expect(list[3].review).toBe('APPROVED');
 });
 
@@ -77,8 +77,8 @@ test('gives each PR its space, its job, or where to make its worktree', () => {
   expect(by[2].job).toEqual({ state: 'running' });
   expect(by[3]).toMatchObject({ space: null, job: null, checkout: { folder: '/code/app', machine: null } });
   expect(by[4].checkout).toBeNull();
-  // Waiting: requested, no space, none being made. Reviewed ones never count.
-  expect(waiting(list)).toBe(2);
+  // To do: requested, no space, none being made. Reviewed ones never count.
+  expect(toDo(list).map((r) => r.number)).toEqual([4, 3]);
 });
 
 test('names spaces after the whole PR title', () => {

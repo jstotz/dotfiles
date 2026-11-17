@@ -1,18 +1,19 @@
 // Spaces and agents in one block. Combined (the default): tabs for Spaces, with
-// each space's tabs and agents under it, Agents, and Reviews (the PRs I review, with
-// a count of those asking for me that have no space: reviews.js). With `combined: false` in the settings: the
-// two lists one above the other, as two blocks of this mod would draw them.
+// each space's tabs and agents under it, Agents, and Tasks (the PRs I review and the
+// issues assigned to me, with a count of those that have no space: tasks.js). With
+// `combined: false` in the settings: the two lists one above the other, as two blocks
+// of this mod would draw them.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, focused, spaces, theme, setAgentOrder, shared } from "herdr";
 import { Spaces, carry } from "./spaces.js";
 import { isArchiving } from "../git/archive.js";
 import { Agents } from "./agents.js";
-import { Reviews, reviewsWaiting } from "./reviews.js";
+import { Tasks, tasksWaiting } from "./tasks.js";
 import { TEXT, Badge, Rail, Icon } from "./ui.js";
 
-const TABS = ["spaces", "agents", "reviews"];
-// `my-sidebar.reviews` (panel-toggle.js) asks every copy to show a tab through this.
+const TABS = ["spaces", "agents", "tasks"];
+// `my-sidebar.tasks` (panel-toggle.js) asks every copy to show a tab through this.
 export const SHOW_TAB_KEY = "my-sidebar.show-tab";
 // A folded space speaks for its agents: the most urgent one's state.
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -23,9 +24,10 @@ export class Lists {
     this.spaces.init(props, cx);
     this.agents = new Agents();
     this.agents.init(props, cx);
-    this.reviews = new Reviews(this.spaces);
+    this.tasks = new Tasks(this.spaces);
     this.shownAsk = shared(SHOW_TAB_KEY)?.at ?? 0;
-    const saved = localStorage.getItem("lists.tab");
+    const stored = localStorage.getItem("lists.tab");
+    const saved = stored === "reviews" ? "tasks" : stored; // Tasks was Reviews
     this.tab = TABS.includes(saved) ? saved : "spaces";
     // Space ID -> folded, for spaces the person folded or opened. Others follow the
     // default: folded when a single agent is all that sits beneath them.
@@ -82,10 +84,10 @@ export class Lists {
     cx.notify();
   }
 
-  // Reviews shows only while the sidebar finds review requests (its settings).
-  hasReviews() {
+  // Tasks shows only while the sidebar finds review requests or assigned issues (its settings).
+  hasTasks() {
     const s = this.spaces.settings;
-    return s.pull_request_status && s.review_requests;
+    return s.pull_request_status && (s.review_requests || s.assigned_issues);
   }
 
   render() {
@@ -95,7 +97,7 @@ export class Lists {
       this.shownAsk = ask.at;
       if (TABS.includes(ask.tab)) this.tab = ask.tab;
     }
-    if (this.tab === "reviews" && !this.hasReviews()) this.tab = "spaces";
+    if (this.tab === "tasks" && !this.hasTasks()) this.tab = "spaces";
     const collapsed = this.spaces.collapsed();
     const root = v_flex()
       .id("better-sidebar-lists")
@@ -126,7 +128,7 @@ export class Lists {
 
     const view = this.agents.readView();
     root.child(this.tabBar(t, view));
-    if (this.tab === "reviews") return root.child(this.reviews.render(t));
+    if (this.tab === "tasks") return root.child(this.tasks.render(t));
     if (this.tab !== "spaces") return root.child(this.agents.render({ view, heading: false }));
 
     // Spaces, each with its tabs and agents beneath in tab order, so rows don't move as
@@ -206,7 +208,7 @@ export class Lists {
 
   // Tabs side by side from the left, the picked one filled.
   tabBar(t, view) {
-    const waiting = this.hasReviews() ? reviewsWaiting() : 0;
+    const waiting = this.hasTasks() ? tasksWaiting() : { count: 0, urgent: false };
     const tab = (id, label, count, alert = false) =>
       h_flex()
         .id(`lists-tab-${id}`)
@@ -256,15 +258,16 @@ export class Lists {
           .gap(2)
           .child(tab("spaces", "Spaces", null))
           .child(tab("agents", "Agents", view.count))
-          .when(this.hasReviews(), (el) =>
-            el.child(tab("reviews", "Reviews", waiting || null, waiting > 0)),
+          // Filled while a review request waits: someone's blocked on me.
+          .when(this.hasTasks(), (el) =>
+            el.child(tab("tasks", "Tasks", waiting.count || null, waiting.urgent)),
           ),
       )
       .child(
         this.tab === "spaces"
           ? this.spaces.newSpaceButton()
-          : this.tab === "reviews"
-            ? this.reviews.refreshButton(t)
+          : this.tab === "tasks"
+            ? this.tasks.refreshButton(t)
             : this.agents.sortMenu(),
       );
   }

@@ -18,6 +18,7 @@ const PR_FIELDS = `fragment PR on PullRequest {
   latestReviews(first: 20) { nodes { author { login } state submittedAt } }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }
 }`;
 
 const REPOSITORY = /^([\w.-]+)\/([\w.-]+)$/;
@@ -70,6 +71,11 @@ export function normalizePR(node, repository) {
     reviewRequests: (node.reviewRequests?.nodes ?? []).map((r) => r.requestedReviewer ?? {}),
     checks: node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
     commits: undefined,
+    // The issues it closes ("Closes #12"), as "owner/repo#12": the sidebar links them to its space.
+    closes: (node.closingIssuesReferences?.nodes ?? [])
+      .filter((i) => i?.number && i.repository?.nameWithOwner)
+      .map((i) => `${i.repository.nameWithOwner}#${i.number}`),
+    closingIssuesReferences: undefined,
   };
 }
 
