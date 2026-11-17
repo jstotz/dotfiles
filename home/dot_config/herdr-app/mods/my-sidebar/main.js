@@ -23,6 +23,7 @@ const PARTS = {
   "panel-toggle": PanelToggle,
   "space-menu": SpaceMenu,
   "group-menu": SpaceMenu,
+  "tab-menu": SpaceMenu,
   "group-prompt": GroupPrompt,
   "space-picker": SpacePicker,
   "archive-confirm": ArchiveConfirm,

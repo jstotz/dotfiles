@@ -19,6 +19,7 @@ import {
   layout,
 } from "herdr";
 import { findNode } from "./find-node.js";
+import { tabMenu } from "./space-menu.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
@@ -600,6 +601,7 @@ export class Agents {
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
+      .when(Boolean(a.tab), (el) => el.on_mouse_down("right", () => tabMenu(a.tab, a.space)))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
       .child(this.agentName(a, view, t))
       .when(Boolean(machine), (el) =>
@@ -644,6 +646,7 @@ export class Agents {
         run("space.select", { id: w.id });
         run("tab.select", { id: tab.id });
       })
+      .on_mouse_down("right", () => tabMenu(tab.id, w.id))
       .child(pic ?? div().w(16).flex_none())
       .child(
         h_flex()

@@ -1,5 +1,6 @@
 // Right-click menus, opened as popups: a space's (Herdr's own items plus moving it
-// between groups, pinning it and linking issues to its branch) and a group heading's (rename, reorder, delete).
+// between groups, pinning it and linking issues to its branch), a group heading's (rename, reorder, delete)
+// and a tab's under its space (rename, close).
 // ↑/↓ move, Enter runs, Esc closes.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -23,6 +24,11 @@ async function checkout(folder, on) {
 // The group name prompt, as its own popup.
 function prompt(props) {
   openOverlay({ mod: "my-sidebar", kind: "dialog", width: 360, height: 130, props: { view: "group-prompt", ...props } });
+}
+
+// A tab row's menu, agent or not (agents.js).
+export function tabMenu(tab, space) {
+  openOverlay({ mod: "my-sidebar", kind: "popup", width: 180, height: 120, props: { view: "tab-menu", tab, space } });
 }
 
 function pickParent(space) {
@@ -81,7 +87,24 @@ export class SpaceMenu {
   // [label, icon, action, divider before]
   items() {
     const p = props() ?? {};
+    if (p.view === "tab-menu") return this.tabItems(p.tab, p.space);
     return p.view === "group-menu" ? this.groupItems(p.group) : this.spaceItems(p.space);
+  }
+
+  // Herdr renames a tab in its tab bar, so the tab is shown first.
+  tabItems(id, space) {
+    return [
+      [
+        "Rename",
+        "square-pen",
+        () => {
+          run("space.select", { id: space });
+          run("tab.select", { id });
+          run("tab.rename", { id });
+        },
+      ],
+      ["Close", "x", () => run("tab.close", { id }), true],
+    ];
   }
 
   spaceItems(id) {
