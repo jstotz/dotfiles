@@ -38,6 +38,8 @@
 // changes, the last commit plus them, everything on the branch since it
 // left its base (the pull-request view), or any one commit from the log on
 // its own; "my-review.scope" cycles the first three.
+// Files the repo's gitattributes mark linguist-generated get a "Generated" tag
+// and start collapsed, like viewed ones (j/k select them without expanding).
 // Props: { palette: "one-dark-pro" | "theme" | "dark-plus" (default: one-dark-pro),
 //          font_size: px (default: the terminal's font size minus one),
 //          base: the branch reviews are against (default: origin/HEAD, else main, else master) }.
@@ -311,6 +313,9 @@ export default class Changes extends View {
           const stat = stats[path] ?? { add: 0, del: 0 };
           files.push({ path, status: s, fresh, ...stat });
         }
+        // Generated files (gitattributes' linguist-generated, as on GitHub) start collapsed.
+        const generated = await this.generatedPaths(git, files.map((f) => f.path), scope === "commit" ? sha : null).catch(() => new Set());
+        for (const f of files) f.generated = generated.has(f.path);
         // Viewed marks (viewed.js): this list's fingerprints and the scope's saved marks.
         const prints = await fingerprints(git, { range, scope, hasHead, files }).catch(() => ({}));
         const marks = await loadMarks(`${on ?? ""}:${root}:${this.scopeId(scope, sha)}`).catch(() => ({}));
@@ -351,6 +356,21 @@ export default class Changes extends View {
       } catch (e) { if (key() === context) this.error = String(e); }
       finally { if (gen === this.gen) { this.loading = false; cx.notify(); } }
     });
+  }
+
+  // The paths marked linguist-generated (set or true) by the repo's
+  // gitattributes; a picked commit's own .gitattributes for that scope.
+  async generatedPaths(git, paths, source) {
+    const out = new Set();
+    for (let i = 0; i < paths.length; i += 200) {
+      const chunk = paths.slice(i, i + 200), args = ["check-attr", "-z", "linguist-generated", "--", ...chunk];
+      let r = source ? await git(["check-attr", `--source=${source}`, ...args.slice(1)]) : await git(args);
+      if (source && r.code !== 0) r = await git(args);
+      if (r.code !== 0) continue;
+      const parts = r.stdout.split("\0");
+      for (let j = 0; j + 2 < parts.length; j += 3) if (parts[j + 2] === "set" || parts[j + 2] === "true") out.add(parts[j]);
+    }
+    return out;
   }
 
   // A request's path relative to the repo `root` on machine `on` ("" for the
@@ -424,7 +444,11 @@ export default class Changes extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.handle.focus(); this.toggleViewed(f.path, cx); })
             .when(viewed === "viewed", (e) => e.child(svg("mods/my-review/check.svg").size(11))))
           .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.ansi3).child(f.status))
-          .child(h_flex().flex_1().min_w(0).when(viewed === "viewed", (e) => e.opacity(0.55)).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))          // Open in the tab's nvim (e), at the line clicked last or the first change.
+          .child(h_flex().flex_1().min_w(0).when(viewed === "viewed", (e) => e.opacity(0.55)).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
+          // Collapsed by default: a click on the row still shows the diff.
+          .when(Boolean(f.generated), (e) => e.child(div().id(`generated-${f.path}`).flex_none().px(5).h(16).flex().items_center().rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.dim)
+            .tooltip("Generated (linguist-generated in .gitattributes) · collapsed by default").child("Generated")))
+          // Open in the tab's nvim (e), at the line clicked last or the first change.
           .child(div().id(`edit-file-${f.path}`).size(18).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer().text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open in nvim (e)")
             .on_click((_e, cx) => { cx.stop_propagation(); this.editFile(f.path, cx); }).child(svg("mods/my-review/edit.svg").size(12)))
@@ -480,7 +504,8 @@ export default class Changes extends View {
   // for when the diffs come back.
   isExpanded(path) {
     if (this.filesOnly()) return false;
-    return this.toggled.has(path) ? this.toggled.get(path) : this.viewedState(path) !== "viewed";
+    if (this.toggled.has(path)) return this.toggled.get(path);
+    return this.viewedState(path) !== "viewed" && !this.files.find((f) => f.path === path)?.generated;
   }
   // Collapsing a card you're partway through (its header pinned) scrolls back to
   // its row, so what follows doesn't jump up past where you were.
@@ -611,7 +636,11 @@ export default class Changes extends View {
     if (!this.files.length) return;
     const at = this.files.findIndex((f) => f.path === this.open);
     const next = this.files[at < 0 ? (by > 0 ? 0 : this.files.length - 1) : Math.min(this.files.length - 1, Math.max(0, at + by))];
-    if (next && next.path !== this.open) { this.focusAndShow(next.path, cx); cx.notify(); }
+    if (!next || next.path === this.open) return;
+    // A generated file is selected but stays collapsed unless already expanded.
+    if (next.generated && !this.isExpanded(next.path)) { this.scrollTo = next.path; this.focusFile(next.path); }
+    else this.focusAndShow(next.path, cx);
+    cx.notify();
   }
   toggleViewed(path, cx) {
     const print = this.prints?.[path];
