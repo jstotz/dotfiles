@@ -1,4 +1,5 @@
-// The sidebar's last line: Settings, Mod settings and Add machine as icons. Herdr's
+// The sidebar's last line: Settings, Mod settings, Add machine and Closed panes (the
+// my-reopen mod's history dialog) as icons. Herdr's
 // own footer gives each a labelled row, which costs twice the height. Mod settings
 // opens Better Config, and shows only when that mod is installed. At the right,
 // how many spaces are ready to archive (a click lists them: archive-ready.js), and
@@ -6,9 +7,13 @@
 // a click summons it.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, updates, readTextFile, appHome, terminals } from "herdr";
+import { theme, run, updates, readTextFile, appHome, terminals, openOverlay } from "herdr";
 import { Icon, SIZE } from "./ui.js";
 import { readyList, openArchiveReady } from "./archive-ready.js";
+
+// The my-reopen mod's history of closed panes, to browse and restore.
+export const openClosedHistory = () =>
+  openOverlay({ mod: "my-reopen", kind: "dialog", width: 960, height: 620, props: { view: "history" } });
 
 export class Footer {
   init(_given, cx) {
@@ -126,6 +131,7 @@ export class Footer {
           Icon("server"),
         ]),
       )
+      .child(this.button("closed-history", "Closed panes", openClosedHistory, t, [Icon("history")]))
       .child(div().flex_1())
       .when(Boolean(ready), (el) => el.child(ready))
       .child(this.micro(t));

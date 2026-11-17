@@ -10,11 +10,13 @@
 // issues dialog. And `start-task:<id>:<link>`: Start for any PR or issue, from
 // my-sidebar-tasks (git/start.js). And `issues-changed`: an issue was linked or
 // unlinked outside Herdr (my-sidebar-issues), so the sidebar reads the links again.
+// And `closed-panes`: my-reopen's history of closed panes and tabs.
 import { h_flex } from "gpui-base";
 import { theme, run, props, layout, nextCommand, setShared, spaces } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { openArchiveReady } from "./archive-ready.js";
+import { openClosedHistory } from "./footer.js";
 import { linkIssues } from "./space-menu.js";
 import { fileStartRequest } from "../git/start.js";
 import { SHOW_TAB_KEY } from "./lists.js";
@@ -32,6 +34,7 @@ export class PanelToggle {
         else if (command === "artifacts") this.tab("artifacts");
         else if (command === "issues") this.tab("issues");
         else if (command === "archive-ready") openArchiveReady();
+        else if (command === "closed-panes") openClosedHistory();
         else if (command === "tasks") setShared(SHOW_TAB_KEY, { tab: "tasks", at: Date.now() });
         else if (command.startsWith("start-task:")) fileStartRequest(command);
         else if (command === "link-issues") {

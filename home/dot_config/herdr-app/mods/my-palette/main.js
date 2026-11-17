@@ -110,6 +110,7 @@ const MOD_ENTRIES = [
   { name: "my-sidebar.issues", args: {}, group: "Review", title: "Issues", words: "issues issue github linked space plan panel" },
   { name: "my-sidebar.link-issues", args: {}, group: "Review", title: "Link issues to this space", words: "link issues issue github branch space" },
   { name: "my-sidebar.archive-ready", args: {}, group: "Spaces", title: "Archive ready spaces", words: "archive done merged approved worktree cleanup clean up wt" },
+  { name: "my-sidebar.closed-panes", args: {}, group: "Spaces", title: "Closed panes", words: "closed history reopen restore undo tab pane recent killed" },
 ];
 
 // The key bound to an entry: `name` or `name:value` in keys.json.
