@@ -138,11 +138,13 @@ export class SpaceMenu {
     ];
   }
 
+  // Runs the item, then closes the menu. Not the other way round: closing a popup
+  // ends its copy's tasks, so a group change saving after it would be cut off.
   choose(i) {
     const item = this.items()[i];
-    if (!item) return;
-    closeOverlay(props()?.overlay);
-    item[2]();
+    if (!item || this.choosing) return;
+    this.choosing = true;
+    Promise.resolve(item[2]()).finally(() => closeOverlay(props()?.overlay));
   }
 
   render() {
@@ -178,7 +180,14 @@ export class SpaceMenu {
                 .items_center()
                 .text_color(t.foreground)
                 .when(i === this.at, (el) => el.bg(t.selected))
-                .hover((s) => s.bg(t.hover))
+                // The pointer moves the selection, so one row is lit, in the selection's
+                // fill: t.hover is too faint against the popover.
+                .hover((s) => s.bg(t.selected))
+                .on_hover((hovered, cx) => {
+                  if (!hovered || this.at === i) return;
+                  this.at = i;
+                  cx.notify();
+                })
                 .on_click(() => this.choose(i))
                 .child(Icon(icon, 14).text_color(t.muted))
                 .child(div().flex_1().truncate().child(label)),
