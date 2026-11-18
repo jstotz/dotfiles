@@ -13,11 +13,18 @@ async function terminal() {
   return t.state === "live" ? t.address : null;
 }
 
-// Continue Micro's last conversation in its folder, else start one. When
+// Continue Micro's last conversation in its folder if it was active today,
+// else start a fresh one: Micro reads live state, so old history is mostly
+// stale context. Claude keeps a folder's transcripts in a projects directory
+// named after the path with every non-alphanumeric replaced by "-". When
 // Claude exits the terminal ends, and the next summon starts it again.
 async function start() {
   // Claude's own defaults: model, effort and permissions, as in any other session.
-  const script = `export MICRO_CONTEXT_FILE='${contextFile()}'\nclaude --continue || exec claude`;
+  const script = [
+    `export MICRO_CONTEXT_FILE='${contextFile()}'`,
+    'last=( "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${PWD//[^A-Za-z0-9]/-}"/*.jsonl(N.om[1]) )',
+    '[[ -n $last && $(date -r "$last" +%F) == $(date +%F) ]] && claude --continue || exec claude',
+  ].join("\n");
   const r = await hc(["run", "--bg", "--json", "--name", NAME, "--cwd", folder(), "--no-parent",
     "--label", "micro=1", "--", "/bin/zsh", "-lc", script]);
   if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "hc run failed");
@@ -53,7 +60,7 @@ export async function show() {
   if (address && from?.terminal === address) return;
   if (!address) {
     address = await start();
-    notify({ title: "Micro is starting", body: "Continuing its last conversation.", level: "info", timeout: 3000 });
+    notify({ title: "Micro is starting", body: "Continuing today's conversation, or starting a new one.", level: "info", timeout: 3000 });
   }
   if (!address) throw new Error("Micro's terminal didn't start");
   await recordContext(from).catch((e) => console.warn(`micro context: ${e.message ?? e}`));
