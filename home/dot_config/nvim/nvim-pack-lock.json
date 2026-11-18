@@ -60,6 +60,10 @@
       "rev": "ec76708f1617ef9e2ac353357fe52d2c997a0f06",
       "src": "https://github.com/mrjones2014/smart-splits.nvim",
       "version": "'ec76708f1617ef9e2ac353357fe52d2c997a0f06'"
+    },
+    "ts-expand-hover.nvim": {
+      "rev": "8b9a5b7e5385df10c8778a6e19d42e72dca10168",
+      "src": "https://github.com/nemanjamalesija/ts-expand-hover.nvim"
     }
   }
 }

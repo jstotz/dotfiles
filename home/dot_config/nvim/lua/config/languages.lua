@@ -1,5 +1,7 @@
--- Discover the language server on PATH; it prefers project-local TypeScript.
-vim.lsp.enable("ts_ls")
+-- vtsls runs its bundled TypeScript so the expandable hover works in projects older than 5.9.
+vim.lsp.enable("vtsls")
+-- Replaces K with a hover where + and - expand and collapse type aliases.
+require("ts_expand_hover").setup()
 vim.api.nvim_create_autocmd("LspAttach", {
   group = vim.api.nvim_create_augroup("NativeCompletion", { clear = true }),
   callback = function(event)

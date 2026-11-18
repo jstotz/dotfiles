@@ -20,6 +20,7 @@ vim.pack.add({
   { src = "https://github.com/catppuccin/nvim", name = "catppuccin" },
   "https://github.com/neovim/nvim-lspconfig",
   "https://github.com/stevearc/conform.nvim",
+  "https://github.com/nemanjamalesija/ts-expand-hover.nvim",
   { src = "https://github.com/nvim-treesitter/nvim-treesitter", version = "main" },
   "https://github.com/nvim-lua/plenary.nvim", -- Diffview and chezmoi dependency
   "https://github.com/xvzc/chezmoi.nvim",
