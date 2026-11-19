@@ -19,6 +19,7 @@ import {
   layout,
 } from "herdr";
 import { findNode } from "./find-node.js";
+import { herdrNamed, liveTitle } from "../shared.js";
 import { tabMenu } from "./space-menu.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
 
@@ -37,34 +38,14 @@ function toggleSidebar() {
   });
 }
 
-// Drops what an agent puts before its title: a status glyph or spinner and the separator
-// after it ("✦  Working", "⠋ - Thinking"), and Codex's blinking "[ ! ] " / "[ . ] " mark.
-// Stops at an opening bracket or quote, so a title that starts with one ("[web] login")
-// keeps it (from Herdr 0.1.16's agents mod).
-const clean = (s) =>
-  (s ?? "")
-    .replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "")
-    .replace(/^\[ [!.] \] /, "")
-    .trim();
-
 function lead(tab, all = panes()) {
   const mine = all.filter((p) => p.tab === tab.id && p.terminal);
   return mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
 }
 
+// A tab's title as the tab bar words it, falling back to the tab's own name.
 function title(tab, l) {
-  const prog = l?.program?.name;
-  const live = clean(l?.title);
-  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
-  const path = /^[~/]|^[A-Za-z]:\\/.test((l?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling =
-    live &&
-    live !== (l?.terminal ?? l?.address) &&
-    live !== prog &&
-    !path &&
-    !live.includes("@") &&
-    live.toLowerCase() !== l?.program?.key;
-  return (tab.name === prog || !tab.named) && telling ? live : tab.name;
+  return (herdrNamed(tab, l) && liveTitle(l)) || tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
