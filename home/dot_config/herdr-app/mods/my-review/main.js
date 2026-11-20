@@ -23,7 +23,8 @@
 // (folds or unfolds the unchanged lines), "my-review.files" (f: just the
 // list of changed files, no diffs; remembered in shared "my-review.files"; a
 // click on a file there goes back to the diffs at that file), "my-review.next" / "my-review.prev"
-// (files; j/k with the panel focused), "my-review.viewed" (v), "my-review.edit"
+// (files; j/k with the panel focused), "my-review.filter" (/: narrows the
+// list to paths holding every typed word, minus "!word"; Esc clears), "my-review.viewed" (v), "my-review.edit"
 // (e: the file in the tab's nvim, through herdr-nvim), "my-review.focus" /
 // "my-review.toggle-focus" (cmd-r, through my-sidebar's review); in the send
 // dialog (dialog.js) "my-review.send" and "my-review.close".
@@ -183,7 +184,15 @@ export default class Changes extends View {
     this.input.on("submit", (_e, cx) => this.commit(cx));
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
-    this.note = TextareaState.new({ placeholder: "Leave a comment on these lines…", rows: 4 });
+    // The file filter (/): narrows the list, j/k and the header totals to matching paths.
+    this.filter = "";
+    this.filterInput = InputState.new({ placeholder: "Filter files…  (space: and, !word: not)" });
+    this.filterInput.on("change", (_e, cx) => this.setFilter(this.filterInput.value(), cx));
+    // Enter: back to the list at the first match.
+    this.filterInput.on("submit", (_e, cx) => { const f = this.visibleFiles()[0]; this.handle.focus(); if (f) this.focusAndShow(f.path, cx); cx.notify(); });
+    this.filterInput.on("focus", (_e, cx) => { this.filtering = true; cx.notify(); });
+    this.filterInput.on("blur", (_e, cx) => { this.filtering = false; cx.notify(); });
+    this.note =TextareaState.new({ placeholder: "Leave a comment on these lines…", rows: 4 });
     this.note.set_auto_grow(4, 14);
     // Enter adds; shift-enter is the textarea's own newline, so its submit is ignored.
     this.note.on("submit", (e, cx) => { if (!e?.shift) this.addComment(cx); });
@@ -205,6 +214,7 @@ export default class Changes extends View {
         else if (c === "scope") this.cycleScope(cx);
         else if (c === "full") this.toggleFull(cx);
         else if (c === "files") this.toggleFilesOnly(cx);
+        else if (c === "filter") this.filterInput.focus();
         else if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1, cx);
         else if (c === "viewed" && this.open) this.toggleViewed(this.open, cx);
         else if (c === "edit") this.editFile(this.open, cx);
@@ -245,7 +255,7 @@ export default class Changes extends View {
     if (context !== this.context) this.context = context;
     const reset = () => {
       this.root = null; this.log = null; this.files = []; this.views.clear(); this.toggled.clear(); this.bindView(null); this.comments = []; this.composer = null;
-      this.message = ""; this.input.set_value(""); this.error = null; this.note_ = null; this.watched = null; this.closed = false; this.limited = false;
+      this.message = ""; this.input.set_value(""); this.filter = ""; this.filterInput.set_value(""); this.error = null; this.note_ = null; this.watched = null; this.closed = false; this.limited = false;
     };
     if (!cwd) return;
     this.loading = true;
@@ -540,10 +550,30 @@ export default class Changes extends View {
   // scrolls itself and draws its own scrollbar (see viewport()). With that API it
   // could be a v_virtual_list with Scrollbar.vertical and the hand-rolled bar could go;
   // the shared horizontal scrollX would still need its own answer.
+  // The files the filter lets through: every space-separated word must be in the
+  // path (case-insensitive), and none of the words written "!word".
+  visibleFiles() {
+    const words = this.filter.toLowerCase().split(/\s+/).filter((w) => w && w !== "!");
+    if (!words.length) return this.files;
+    return this.files.filter((f) => {
+      const p = f.path.toLowerCase();
+      return words.every((w) => (w[0] === "!" ? !p.includes(w.slice(1)) : p.includes(w)));
+    });
+  }
+  setFilter(text, cx) {
+    if (text === this.filter) return;
+    this.filter = text; this.scrollY = 0;
+    // Files expanded but never loaded (past the first 60) load once they show.
+    if (!this.filesOnly()) for (const f of this.visibleFiles().filter((f) => this.isExpanded(f.path)).slice(0, 60)) this.ensureLoaded(f.path, cx);
+    cx.notify();
+  }
+  clearFilter(cx) {
+    this.filterInput.set_value(""); this.setFilter("", cx); this.handle.focus(); cx.notify();
+  }
   layout() {
     const HEAD = 34, GAP = 4, ROW = 28, blocks = [];
     let y = GAP;
-    for (const f of this.files) {
+    for (const f of this.visibleFiles()) {
       if (!this.isExpanded(f.path)) { blocks.push({ f, kind: "row", top: y, bottom: y + ROW }); y += ROW; continue; }
       const sizes = this.withView(f.path, () => {
         if (this.full() !== this.builtFull || this.builtWidth !== this.size?.width) { this.builtWidth = this.size?.width; this.rebuild(); }
@@ -603,7 +633,7 @@ export default class Changes extends View {
     if (inside) kids.push(this.cardHead(inside, t, perFile, focus, pinY, true).shadow_md());
     // The comment box floats over the top right of the list (a strip under it on a narrow panel).
     if (this.composer && !this.narrow()) kids.push(this.withView(this.composer.path, () => this.box(t, this.target(), false)));
-    if (focus && n === 0 && !this.composer && this.rows.length && !this.filesOnly()) kids.push(div().absolute().bottom(6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim · f file list"));
+    if (focus && n === 0 && !this.composer && this.rows.length && !this.filesOnly()) kids.push(div().absolute().bottom(6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim · f file list · / filter"));
     // The scrollbar: drag the thumb, or press the track to jump there and keep dragging.
     // Moves and the release are taken by the whole list, so the drag doesn't stop when
     // the pointer drifts off the thin track; leaving the list ends it.
@@ -629,14 +659,16 @@ export default class Changes extends View {
       .on_hover((over, cx) => { if (!over) endDrag(cx); })
       .children(kids)
       .when(!this.files.length, (e) => e.child(empty))
-      .when(this.files.length > 0 && this.files.every((f) => this.viewedState(f.path) === "viewed"), (e) => e.child(div().absolute().top(blocks.at(-1).bottom - sy + 8).px(14).text_color(t.dim).child(`All ${this.files.length} files viewed`)))
+      .when(this.files.length > 0 && !blocks.length, (e) => e.child(div().p(8).text_color(t.dim).child(`No changed files match "${this.filter.trim()}"`)))
+      .when(blocks.length > 0 && blocks.every((b) => this.viewedState(b.f.path) === "viewed"), (e) => e.child(div().absolute().top(blocks.at(-1).bottom - sy + 8).px(14).text_color(t.dim).child(`All ${blocks.length} ${blocks.length < this.files.length ? "matching " : ""}files viewed`)))
       .when(Boolean(track), (e) => e.child(track));
   }
   // The next (+1) or previous (-1) file in the list, from the shown one.
   step(by, cx) {
-    if (!this.files.length) return;
-    const at = this.files.findIndex((f) => f.path === this.open);
-    const next = this.files[at < 0 ? (by > 0 ? 0 : this.files.length - 1) : Math.min(this.files.length - 1, Math.max(0, at + by))];
+    const files = this.visibleFiles();
+    if (!files.length) return;
+    const at = files.findIndex((f) => f.path === this.open);
+    const next = files[at < 0 ? (by > 0 ? 0 : files.length - 1) : Math.min(files.length - 1, Math.max(0, at + by))];
     if (!next || next.path === this.open) return;
     // A generated file is selected but stays collapsed unless already expanded.
     if (next.generated && !this.isExpanded(next.path)) { this.scrollTo = next.path; this.focusFile(next.path); }
@@ -1136,7 +1168,8 @@ export default class Changes extends View {
     // The dialog reports a sent review through a shared key; the draft goes.
     const sentAt = shared(SENT);
     if (this.submitting && typeof sentAt === "number" && sentAt >= this.submitting) { this.submitting = null; cx.timer.after(1, (cx) => this.setComments([], cx)); }
-    const t = theme(), colors = palette(props()?.palette, t), authored = this.files.filter((f) => !f.generated), add = authored.reduce((n, f) => n + f.add, 0), del = authored.reduce((n, f) => n + f.del, 0);
+    const visible = this.visibleFiles(), filtered = visible.length !== this.files.length;
+    const t = theme(), colors = palette(props()?.palette, t), authored = visible.filter((f) => !f.generated), add = authored.reduce((n, f) => n + f.add, 0), del = authored.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const target = this.target(), n = this.comments.length, canAsk = Boolean(this.open && this.rows.length);
     const commented = new Set();
@@ -1150,12 +1183,16 @@ export default class Changes extends View {
     return v_flex().id("changes").size_full().min_h(0).relative().rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_size_change((size, cx) => { const w = this.size?.width; this.size = size; if (w !== size.width) { this.rebuild(); cx.notify(); } })
       .on_key_down((e, cx) => {
-        if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
+        // Esc in the filter clears it; Esc with a filter set and nothing else open clears it too.
+        if (e.key === "escape" && this.filtering) { this.clearFilter(cx); cx.stop_propagation(); }
+        else if (e.key === "escape" && this.filter && !this.typing && !this.composer) { this.clearFilter(cx); cx.stop_propagation(); }
+        else if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
         else if (e.key === "escape" && this.composer) { this.closeComposer(cx); cx.stop_propagation(); }
         else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control) && this.composer) { this.addComment(cx); cx.stop_propagation(); }
         // Moving through the files (viewed.js): j/k next and previous, v viewed, f files only. Not while typing.
-        else if (!this.typing && !this.composer && !e.modifiers?.platform && !e.modifiers?.control && !e.modifiers?.alt && ["j", "k", "v", "e", "f"].includes(e.key)) {
-          if (e.key === "e") this.editFile(this.open, cx);
+        else if (!this.typing && !this.filtering && !this.composer && !e.modifiers?.platform && !e.modifiers?.control && !e.modifiers?.alt && ["j", "k", "v", "e", "f", "/"].includes(e.key)) {
+          if (e.key === "/") this.filterInput.focus();
+          else if (e.key === "e") this.editFile(this.open, cx);
           else if (e.key === "f") this.toggleFilesOnly(cx);
           else if (e.key === "v") { if (this.open) this.toggleViewed(this.open, cx); } else this.step(e.key === "j" ? 1 : -1, cx);
           cx.stop_propagation();
@@ -1163,8 +1200,8 @@ export default class Changes extends View {
       })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Changes"))
-        .child(div().h(24).px(8).flex().items_center().rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(`${this.files.length} files`))
-        .when(this.files.length > 0, (e) => e.child(div().text_size(12).text_color(t.dim).child(`${this.files.filter((f) => this.viewedState(f.path) === "viewed").length}/${this.files.length} viewed`)))
+        .child(div().h(24).px(8).flex().items_center().rounded(6).border_1().border_color(t.border).text_size(12).text_color(filtered ? t.accent : t.muted).child(filtered ? `${visible.length} of ${this.files.length} files` : `${this.files.length} files`))
+        .when(visible.length > 0, (e) => e.child(div().text_size(12).text_color(t.dim).child(`${visible.filter((f) => this.viewedState(f.path) === "viewed").length}/${visible.length} viewed`)))
         .when(Boolean(this.root) && this.hasHead, (e) => e.child(this.scopePicker(t)))
         .child(div().flex_1())
         // Full file: the icon shows what a click does (unfold when folded, fold when the whole file shows).
@@ -1178,6 +1215,12 @@ export default class Changes extends View {
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
         .when(n > 0, (e) => e.child(link("review-discard", "Discard", (_e, cx) => this.setComments([], cx))).child(button("review-submit", `Submit review · ${n}`, true, (_e, cx) => this.submit(cx))))
         .when(n === 0 && canAsk, (e) => e.child(button("ask", "Ask about diff", false, (_e, cx) => this.askAbout(null, cx)))))
+      // The file filter (/); Esc or × clears it.
+      .when(this.files.length > 1 || Boolean(this.filter), (e) => e.child(h_flex().flex_none().px(10).py(6).gap(6).items_center().border_b(1).border_color(t.border)
+        .child(div().id("file-filter").flex_1().min_w(0).h(26).px(8).flex().items_center().rounded(6).border_1().border_color(this.filtering ? t.accent : filtered ? t.accent + "88" : t.border).bg(t.raised).cursor_text()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground)))
+        .when(Boolean(this.filter), (e) => e.child(div().id("file-filter-clear").size(22).flex().items_center().justify_center().rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Clear the filter (Esc)").on_click((_e, cx) => this.clearFilter(cx)).child("×")))))
       // One scroll position for every file: expanded ones as cards, the rest as rows.
       .child(this.viewport(t, colors, perFile, n, focus, div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : !this.root ? "No folder" : this.scope === "work" ? "No uncommitted changes" : "No changes in this scope"))))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
