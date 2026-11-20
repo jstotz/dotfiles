@@ -530,7 +530,7 @@ export class Spaces {
   }
 
   // Lays out `members` under `base` rails. Without named groups they list as they are;
-  // with them, "default" (the ungrouped) comes first, then named groups in their
+  // with them, "New" (the ungrouped) comes first, then named groups in their
   // order, each listing its pinned spaces first. `line` draws connectors to them;
   // `more` says siblings follow, so the last connector continues the rail. `worktree`
   // marks rows drawn as worktrees: a flag for all of them, or a test per row.

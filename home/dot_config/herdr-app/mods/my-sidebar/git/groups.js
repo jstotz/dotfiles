@@ -11,7 +11,7 @@
 import { readTextFile, writeTextFile, watchFolder, appHome, shared, setShared } from "herdr";
 import * as fs from "fs/promises";
 
-export const DEFAULT_GROUP = "default";
+export const DEFAULT_GROUP = "New";
 const folder = () => `${appHome()}/space-groups`;
 const file = () => `${folder()}/groups.json`;
 // How often a loop rereads the file even without a folder change.
@@ -166,7 +166,7 @@ export class SpaceGroups {
     }, cx);
   }
 
-  // Deleting a group sends its spaces back to default.
+  // Deleting a group sends its spaces back to New.
   remove(name, cx) {
     return this.update((groups) => {
       const at = groups.findIndex((g) => g.name === name);

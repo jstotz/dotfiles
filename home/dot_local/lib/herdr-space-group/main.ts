@@ -10,7 +10,7 @@ export type Group = { name: string; spaces: string[]; pinned: string[] };
 export type Parents = Record<string, string>;
 type Space = { id: string; name: string };
 
-export const DEFAULT_GROUP = 'default';
+export const DEFAULT_GROUP = 'New';
 const USAGE = `usage: herdr-space-group <command>
 
   list [--json]                groups and their spaces

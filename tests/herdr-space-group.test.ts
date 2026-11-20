@@ -13,11 +13,11 @@ test('moving a space leaves its old group and its pin behind', () => {
   expect(groups[1].spaces).toEqual(['c', 'b']);
 });
 
-test('moving to a new name makes the group; default means no group', () => {
+test('moving to a new name makes the group; New means no group', () => {
   const groups = fresh();
   assign(groups, 'a', 'explorations');
   expect(groups.map((g) => g.name)).toEqual(['customer-agent', 'reviews', 'explorations']);
-  assign(groups, 'a', 'default');
+  assign(groups, 'a', 'New');
   expect(groups.some((g) => g.spaces.includes('a'))).toBe(false);
 });
 
@@ -28,14 +28,14 @@ test('pins need a group and keep pin order', () => {
   expect(() => setPinned(groups, 'z', true)).toThrow('no group');
 });
 
-test('renaming onto an existing group merges them; default is reserved', () => {
+test('renaming onto an existing group merges them; New is reserved', () => {
   const groups = fresh();
   rename(groups, 'reviews', 'customer-agent');
   expect(groups).toEqual([{ name: 'customer-agent', spaces: ['a', 'b', 'c'], pinned: ['b'] }]);
-  expect(() => rename(groups, 'customer-agent', 'default')).toThrow('ungrouped');
+  expect(() => rename(groups, 'customer-agent', 'New')).toThrow('ungrouped');
 });
 
-test('deleting a group returns its spaces to default', () => {
+test('deleting a group returns its spaces to New', () => {
   const groups = fresh();
   remove(groups, 'reviews');
   expect(groups.map((g) => g.name)).toEqual(['customer-agent']);
