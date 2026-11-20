@@ -40,6 +40,7 @@
 // its own; "my-review.scope" cycles the first three.
 // Files the repo's gitattributes mark linguist-generated get a "Generated" tag
 // and start collapsed, like viewed ones (j/k select them without expanding).
+// The header's +/− totals leave them out; each file row still shows its own.
 // Props: { palette: "one-dark-pro" | "theme" | "dark-plus" (default: one-dark-pro),
 //          font_size: px (default: the terminal's font size minus one),
 //          base: the branch reviews are against (default: origin/HEAD, else main, else master) }.
@@ -1135,7 +1136,7 @@ export default class Changes extends View {
     // The dialog reports a sent review through a shared key; the draft goes.
     const sentAt = shared(SENT);
     if (this.submitting && typeof sentAt === "number" && sentAt >= this.submitting) { this.submitting = null; cx.timer.after(1, (cx) => this.setComments([], cx)); }
-    const t = theme(), colors = palette(props()?.palette, t), add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
+    const t = theme(), colors = palette(props()?.palette, t), authored = this.files.filter((f) => !f.generated), add = authored.reduce((n, f) => n + f.add, 0), del = authored.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const target = this.target(), n = this.comments.length, canAsk = Boolean(this.open && this.rows.length);
     const commented = new Set();
