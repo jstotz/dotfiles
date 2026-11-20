@@ -450,7 +450,7 @@ export class Spaces {
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
     const sp = spaces();
-    const ps = panes();
+    const ps = this.panes();
     const ready = (w) =>
       this.shown.has(w.id) ||
       checkoutKey(w, ps) in this.git ||
@@ -605,6 +605,22 @@ export class Spaces {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
+    // Rows ask for panes many times each, and every panes() call copies the whole
+    // list: share one snapshot for this render, or a long list runs out of time.
+    this.paneSnapshot = panes();
+    try {
+      return this.groupedRows(t, collapsed);
+    } finally {
+      this.paneSnapshot = null;
+    }
+  }
+
+  // The pane list for this render, or a fresh one outside of rendering.
+  panes() {
+    return this.paneSnapshot ?? panes();
+  }
+
+  groupedRows(t, collapsed) {
     const rows = this.ordered();
     // `under`, set by the lists view, adds rows beneath a space: its agents.
     const draw = (r) =>
@@ -979,7 +995,7 @@ export class Spaces {
 
   // The branch and PR must describe the same checkout: the space's first
   // terminal, matching Herdr's space naming and worktree grouping semantics.
-  checkoutStatus(w, ps = panes()) {
+  checkoutStatus(w, ps = this.panes()) {
     const folder = spaceFolder(w, ps);
     const tabs = new Set((w.tabs ?? []).map((tab) => tab.id));
     const branch =
@@ -1292,7 +1308,7 @@ export class Spaces {
   spaceName(w, t, wrap) {
     const name = w.name;
     if (!name.includes("#")) return name;
-    const repository = this.checkoutPRs(w)[0]?.repository ?? this.prObserver.repositories.get(checkoutKey(w, panes()))?.[0];
+    const repository = this.checkoutPRs(w)[0]?.repository ?? this.prObserver.repositories.get(checkoutKey(w, this.panes()))?.[0];
     if (!repository || !new RegExp(ISSUE_REF.source).test(name)) return name;
     const words = name.split(/\s+/).filter(Boolean).map((word, i) => {
       const parts = [];
@@ -1352,7 +1368,7 @@ export class Spaces {
         .font_bold()
         .text_color("#ffffff")
         .child([...w.name][0]?.toUpperCase() ?? "?");
-    const icon = favicons.path(this.git[checkoutKey(w, panes())]?.repo);
+    const icon = favicons.path(this.git[checkoutKey(w, this.panes())]?.repo);
     if (!icon) return letter(h_flex().size(18).flex_none());
     return Avatar.new()
       .size(18)
