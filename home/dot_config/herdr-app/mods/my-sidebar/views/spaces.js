@@ -485,9 +485,9 @@ export class Spaces {
     const top = all
       .filter((r) => !parentOf(r.w.id) && !nested(r))
       .map((r) => ({ ...r, worktrees: worktreesOf.get(r.w.id) ?? [] }));
-    // Repository -> group -> space: a main checkout's worktrees, and the top level,
-    // gather into groups once any of them is in a named group. Beneath a space come its
-    // child spaces, then its worktrees, unless it is rolled up.
+    // Repository -> group -> space: the top level, a space's child spaces and a main
+    // checkout's worktrees each gather into groups once any of them is in a named group.
+    // Beneath a space come its child spaces, then its worktrees, unless it is rolled up.
     const out = [];
     this.kidCounts = new Map();
     const emit = (r, rails, worktree) => {
@@ -498,13 +498,16 @@ export class Spaces {
       out.push({ ...r, rails, worktree, kids: count });
       if (!count || this.rolledUp?.(r.w)) return;
       const base = carry(rails);
-      kids.forEach((k, n) =>
-        emit(
-          { ...k, worktrees: worktreesOf.get(k.w.id) ?? [] },
-          [...base, n === kids.length - 1 && !worktrees.length ? "└" : "├"],
-          Boolean(k.g?.linked),
-        ),
-      );
+      if (kids.length)
+        this.gather(
+          kids.map((k) => ({ ...k, worktrees: worktreesOf.get(k.w.id) ?? [] })),
+          base,
+          true,
+          `space:${r.w.id}`,
+          out,
+          emit,
+          { more: worktrees.length > 0, worktree: (k) => Boolean(k.g?.linked) },
+        );
       if (worktrees.length) this.gather(worktrees, base, true, `repo:${r.g.repo}`, out, emit);
     };
     this.gather(top, [], false, "top", out, emit);
@@ -528,9 +531,12 @@ export class Spaces {
 
   // Lays out `members` under `base` rails. Without named groups they list as they are;
   // with them, "default" (the ungrouped) comes first, then named groups in their
-  // order, each listing its pinned spaces first. `line` draws connectors to them.
-  gather(members, base, line, key, out, emit) {
-    const worktree = line;
+  // order, each listing its pinned spaces first. `line` draws connectors to them;
+  // `more` says siblings follow, so the last connector continues the rail. `worktree`
+  // marks rows drawn as worktrees: a flag for all of them, or a test per row.
+  gather(members, base, line, key, out, emit, { more = false, worktree = line } = {}) {
+    const isWorktree = (r) => (typeof worktree === "function" ? worktree(r) : worktree);
+    const end = (i, n) => (more ? "├" : connector(i, n));
     const named = new Map();
     const loose = [];
     for (const r of members) {
@@ -539,7 +545,7 @@ export class Spaces {
       else loose.push(r);
     }
     if (!named.size) {
-      members.forEach((r, i) => emit(r, line ? [...base, connector(i, members.length)] : base, worktree));
+      members.forEach((r, i) => emit(r, line ? [...base, end(i, members.length)] : base, isWorktree(r)));
       return;
     }
     const groups = [
@@ -549,7 +555,7 @@ export class Spaces {
         .map((g) => ({ name: g.name, rows: named.get(g.name), pinned: g.pinned })),
     ];
     groups.forEach((group, n) => {
-      const rails = line ? [...base, connector(n, groups.length)] : base;
+      const rails = line ? [...base, end(n, groups.length)] : base;
       const id = `${key}:${group.name}`;
       const folded = Boolean(this.groupFolds[id]);
       const place = (r) => {
@@ -558,7 +564,7 @@ export class Spaces {
       };
       const rows = [...group.rows].sort((a, b) => place(a) - place(b) || a.i - b.i);
       out.push({ group: { id, name: group.name, rows, folded }, rails, machine: rows[0].w.machine ?? null });
-      if (!folded) rows.forEach((r, i) => emit(r, [...carry(rails), connector(i, rows.length)], worktree));
+      if (!folded) rows.forEach((r, i) => emit(r, [...carry(rails), connector(i, rows.length)], isWorktree(r)));
     });
   }
 

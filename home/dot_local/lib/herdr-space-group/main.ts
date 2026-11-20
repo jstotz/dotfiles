@@ -1,6 +1,6 @@
 // Groups and nests Herdr desktop spaces for the my-sidebar mod, which watches the same
 // file. A space is in at most one group, pinned spaces list first in their group, and
-// a nested space shows beneath its parent instead of in its group.
+// a nested space shows in its group beneath its parent.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';

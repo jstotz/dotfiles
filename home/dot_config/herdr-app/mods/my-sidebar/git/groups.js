@@ -1,7 +1,8 @@
 // Space groups and nesting: named groups of spaces, each with spaces pinned to its
 // top, and spaces nested under other spaces. Kept in a file rather than shared state
 // so agents can change it too, with the herdr-space-group command. A space belongs
-// to at most one group and has at most one parent; while nested, its group is unused.
+// to at most one group and has at most one parent; while nested, it lists in its group
+// beneath its parent.
 //
 // space-groups/groups.json in the app folder:
 //   { "groups": [ { "name": "reviews", "spaces": ["sp…"], "pinned": ["sp…"] } ],
