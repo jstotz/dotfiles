@@ -15,9 +15,9 @@ const PR_FIELDS = `fragment PR on PullRequest {
   id number title url state isDraft headRefName updatedAt reviewDecision mergeStateStatus
   headRepository { nameWithOwner }
   author { login }
-  latestReviews(first: 20) { nodes { author { login } state submittedAt } }
+  latestReviews(first: 20) { nodes { author { login __typename } state submittedAt } }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
   closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }
 }`;
 
@@ -76,6 +76,8 @@ export function normalizePR(node, repository) {
     latestReviews: node.latestReviews?.nodes ?? [],
     reviewRequests: (node.reviewRequests?.nodes ?? []).map((r) => r.requestedReviewer ?? {}),
     checks: node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
+    // When the head commit was made (a rebase or amend renews it): the author's last push, near enough.
+    committedAt: node.commits?.nodes?.[0]?.commit?.committedDate ?? null,
     commits: undefined,
     // The issues it closes ("Closes #12"), as "owner/repo#12": the sidebar links them to its space.
     closes: (node.closingIssuesReferences?.nodes ?? [])

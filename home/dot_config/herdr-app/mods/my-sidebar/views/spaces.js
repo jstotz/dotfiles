@@ -23,6 +23,7 @@ import {
   writeTextFile,
 } from "herdr";
 import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
+import { prTurn, turnLabel, turnText } from "../git/turn.js";
 import { github } from "../git/github.js";
 import { favicons } from "../git/favicons.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
@@ -1017,6 +1018,12 @@ export class Spaces {
       : Boolean(event.modifiers?.control || event.modifiers?.platform);
   }
 
+  // The PR's state, and whose move it waits on, for its tooltips.
+  prTip(pr, status) {
+    const turn = turnText(prTurn(pr, this.prObserver.viewer), this.prObserver.viewer);
+    return `${pr.repository}#${pr.number} · ${status.label}${turn ? `\n${turn}` : ""}\n${pr.title}`;
+  }
+
   prNumber(w, pr, status) {
     const url = pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`;
     const shortcut = window().platform === "macos" ? "Cmd" : "Ctrl";
@@ -1024,9 +1031,7 @@ export class Spaces {
       .id(`space-pr-link-${w.id}-${pr.repository}-${pr.number}`)
       .text_size(TEXT.caption)
       .cursor_pointer()
-      .tooltip(
-        `${pr.repository}#${pr.number} · ${status.label}\n${pr.title}\n${url}\n${shortcut}-click to open`,
-      )
+      .tooltip(`${this.prTip(pr, status)}\n${url}\n${shortcut}-click to open`)
       .on_mouse_down("left", (event, cx) => {
         if (!this.isPRLinkClick(event)) return;
         cx.stop_propagation();
@@ -1051,15 +1056,28 @@ export class Spaces {
     // Keep the sidebar width bounded when a branch targets several base repos.
     for (const pr of prs.slice(0, 1)) {
       const status = prAppearance(pr, t);
+      // Whose move it is: "you" stands out, someone else's is dim. Compact rows get a dot when it's mine.
+      const turn = prTurn(pr, this.prObserver.viewer);
+      const who = turnLabel(turn, this.prObserver.viewer);
       badge.child(
         h_flex()
           .id(`space-pr-${w.id}-${pr.repository}-${pr.number}`)
           .gap(3)
           .items_center()
           .text_color(status.color)
-          .tooltip(`${pr.repository}#${pr.number} · ${status.label}\n${pr.title}`)
+          .tooltip(this.prTip(pr, status))
           .child(Icon(`${status.icon}`).size(13).flex_none())
-          .when(!compact, (el) => el.child(this.prNumber(w, pr, status))),
+          .when(!compact, (el) => el.child(this.prNumber(w, pr, status)))
+          .when(!compact && Boolean(who), (el) =>
+            el.child(
+              div()
+                .text_size(TEXT.caption)
+                .text_color(turn.you ? t.blocked : t.dim)
+                .when(turn.you, (d) => d.font_bold())
+                .child(who),
+            ),
+          )
+          .when(compact && Boolean(turn?.you), (el) => el.child(div().size(5).rounded(3).bg(t.blocked))),
       );
     }
     if (!compact && prs.length > 1)
