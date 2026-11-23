@@ -39,6 +39,9 @@
 // changes, the last commit plus them, everything on the branch since it
 // left its base (the pull-request view), or any one commit from the log on
 // its own; "my-review.scope" cycles the first three.
+// Long lines scroll sideways (trackpad, shift-wheel, or the bar along the
+// bottom), or wrap: "Wrap long lines" in the header's ⋯ menu, w, or
+// "my-review.wrap" (remembered in shared "my-review.wrap"; wrap.js).
 // Files the repo's gitattributes mark linguist-generated get a "Generated" tag
 // and start collapsed, like viewed ones (j/k select them without expanding).
 // The header's +/− totals leave them out; each file row still shows its own.
@@ -53,10 +56,11 @@ import { ask } from "./ask.js";
 import { palette } from "./palette.js";
 import { Dialog } from "./dialog.js";
 import { fingerprints, loadMarks, saveMark } from "./viewed.js";
+import { wrapSpans } from "./wrap.js";
 import * as fs from "fs/promises";
 
 // One file's diff state; see withView.
-const VIEW = ["lines", "linesPath", "rows", "gaps", "index", "unfolded", "items", "sizes", "gutter", "diffWidth", "builtFull", "builtWidth", "loadedPrint"];
+const VIEW = ["lines", "linesPath", "rows", "gaps", "index", "unfolded", "items", "sizes", "gutter", "diffWidth", "builtFull", "builtWrap", "builtWidth", "loadedPrint"];
 
 // Where to review: the focused terminal's folder. With no terminal of the shown
 // space focused (this panel itself, a preview, another mod), a terminal in the
@@ -90,7 +94,7 @@ const NONE = "#00000000", SENT = "my-review.sent", DRAFTS = "my-review.drafts", 
 // "commit:<sha>" for a picked commit: the id keys the remembered scope and the drafts.
 const SCOPES = ["work", "last", "branch"];
 const LOG_SIZE = 100;
-const OPEN = "my-review.open", OPEN_TTL = 30_000, FULL = "my-review.full", FILES_ONLY = "my-review.files";
+const OPEN = "my-review.open", OPEN_TTL = 30_000, FULL = "my-review.full", FILES_ONLY = "my-review.files", WRAP = "my-review.wrap";
 // Diff lines shown at most; with the unchanged lines filled in, file lines at
 // most (a bigger file shows its hunks only). A fold this short is just shown.
 const DIFF_LINES = 1500, FILE_LINES = 30000, FILE_BYTES = 2_000_000, SHORT_GAP = 2;
@@ -214,6 +218,7 @@ export default class Changes extends View {
         else if (c === "scope") this.cycleScope(cx);
         else if (c === "full") this.toggleFull(cx);
         else if (c === "files") this.toggleFilesOnly(cx);
+        else if (c === "wrap") this.toggleWrap(cx);
         else if (c === "filter") this.filterInput.focus();
         else if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1, cx);
         else if (c === "viewed" && this.open) this.toggleViewed(this.open, cx);
@@ -487,7 +492,7 @@ export default class Changes extends View {
   // those fields, swapped in to draw its card or handle a click in it. this.open
   // is also the current file: the one j/k/v/e and the header act on.
   freshView() {
-    return { lines: null, linesPath: null, rows: [], gaps: [], index: new Map(), unfolded: new Set(), items: [], sizes: [], gutter: 30, diffWidth: 0, builtFull: this.full() };
+    return { lines: null, linesPath: null, rows: [], gaps: [], index: new Map(), unfolded: new Set(), items: [], sizes: [], gutter: 30, diffWidth: 0, builtFull: this.full(), builtWrap: this.wrap() };
   }
   storeView() {
     if (!this.open) return;
@@ -576,7 +581,7 @@ export default class Changes extends View {
     for (const f of this.visibleFiles()) {
       if (!this.isExpanded(f.path)) { blocks.push({ f, kind: "row", top: y, bottom: y + ROW }); y += ROW; continue; }
       const sizes = this.withView(f.path, () => {
-        if (this.full() !== this.builtFull || this.builtWidth !== this.size?.width) { this.builtWidth = this.size?.width; this.rebuild(); }
+        if (this.full() !== this.builtFull || this.wrap() !== this.builtWrap || this.builtWidth !== this.size?.width) { this.builtWidth = this.size?.width; this.rebuild(); }
         return this.lines ? this.items.map((it) => it.height) : [this.row];
       });
       const top = y + GAP, body = top + HEAD, bottom = body + sizes.reduce((a, b) => a + b, 0) + 6;
@@ -615,8 +620,12 @@ export default class Changes extends View {
     const { blocks, total } = this.layout(), H = this.viewH ?? 600;
     if (this.scrollTo) { const b = blocks.find((b) => b.f.path === this.scrollTo); if (b) this.scrollY = b.top - 4; this.scrollTo = null; }
     this.scrollY = Math.min(Math.max(0, total - H), Math.max(0, this.scrollY ?? 0));
-    const widest = Math.max(0, ...[...this.views.values()].map((v) => v.diffWidth ?? 0), this.diffWidth ?? 0);
-    this.scrollX = Math.min(Math.max(0, widest - ((this.size?.width ?? 400) - 20)), Math.max(0, this.scrollX ?? 0));
+    // How far the long lines scroll sideways: the widest expanded diff past the
+    // panel's width (nothing while lines wrap, or in the files-only list).
+    const cards = blocks.filter((b) => b.kind === "card"), W = this.size?.width ?? 400;
+    const widest = this.wrap() ? 0 : Math.max(0, ...cards.map((b) => this.withView(b.f.path, () => this.diffWidth ?? 0)));
+    const spanX = Math.max(0, widest - (W - 20));
+    this.scrollX = Math.min(spanX, Math.max(0, this.scrollX ?? 0));
     const sy = this.scrollY, kids = [];
     for (const b of blocks) {
       if (b.bottom <= sy || b.top >= sy + H) continue;
@@ -633,7 +642,7 @@ export default class Changes extends View {
     if (inside) kids.push(this.cardHead(inside, t, perFile, focus, pinY, true).shadow_md());
     // The comment box floats over the top right of the list (a strip under it on a narrow panel).
     if (this.composer && !this.narrow()) kids.push(this.withView(this.composer.path, () => this.box(t, this.target(), false)));
-    if (focus && n === 0 && !this.composer && this.rows.length && !this.filesOnly()) kids.push(div().absolute().bottom(6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim · f file list · / filter"));
+    if (focus && n === 0 && !this.composer && this.rows.length && !this.filesOnly()) kids.push(div().absolute().bottom(spanX > 0 ? 14 : 6).right(14).px(8).py(3).rounded(6).bg(t.raised + "e0").text_size(10).text_color(t.dim).child("Click a line to comment · right-click to ask · j/k files · v viewed · e nvim · f file list · w wrap · / filter"));
     // The scrollbar: drag the thumb, or press the track to jump there and keep dragging.
     // Moves and the release are taken by the whole list, so the drag doesn't stop when
     // the pointer drifts off the thin track; leaving the list ends it.
@@ -650,18 +659,43 @@ export default class Changes extends View {
       .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => cx.stop_propagation())
       .child(div().absolute().right(1).w(dragging ? 6 : 4).rounded(3).bg(t.dim + (dragging ? "aa" : "66")).hover((s) => s.bg(t.dim + "aa")).top(thumbTop).h(th));
+    // The sideways bar along the bottom, dragged the same way.
+    const trackW = Math.max(40, W - 14), tw = Math.min(trackW, Math.max(24, (trackW * (W - 20)) / (widest || 1))), roomX = Math.max(1, trackW - tw);
+    const thumbLeft = spanX ? (this.scrollX / spanX) * roomX : 0, draggingX = this.barDrag?.axis === "x";
+    const trackX = spanX > 0 && div().id("changes-scrollbar-x").absolute().left(0).bottom(0).w(trackW).h(10)
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        const x = e.local_position?.x;
+        if (x !== undefined && (x < thumbLeft || x > thumbLeft + tw)) this.scrollX = Math.min(spanX, Math.max(0, ((x - tw / 2) / roomX) * spanX));
+        this.barDrag = { axis: "x", x: e.position.x, sx: this.scrollX, per: spanX / roomX };
+        cx.notify();
+      })
+      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(div().absolute().bottom(1).h(draggingX ? 6 : 4).rounded(3).bg(t.dim + (draggingX ? "aa" : "66")).hover((s) => s.bg(t.dim + "aa")).left(thumbLeft).w(tw));
     const endDrag = (cx) => { if (this.barDrag) { this.barDrag = null; cx.notify(); } };
     return div().id("changes-scroll").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => { if (this.viewH !== size.height) { this.viewH = size.height; cx.notify(); } })
-      .on_scroll_wheel((e, cx) => { this.scrollY = (this.scrollY ?? 0) - (e.delta?.y ?? 0); this.scrollX = (this.scrollX ?? 0) - (e.delta?.x ?? 0); cx.notify(); })
-      .on_mouse_move((e, cx) => { const d = this.barDrag; if (!d) return; this.scrollY = d.sy + (e.position.y - d.y) * d.per; cx.notify(); })
+      // A plain mouse wheel has no sideways axis: shift turns it sideways.
+      .on_scroll_wheel((e, cx) => {
+        let dx = e.delta?.x ?? 0, dy = e.delta?.y ?? 0;
+        if (e.modifiers?.shift && !dx) { dx = dy; dy = 0; }
+        this.scrollY = (this.scrollY ?? 0) - dy; this.scrollX = (this.scrollX ?? 0) - dx; cx.notify();
+      })
+      .on_mouse_move((e, cx) => {
+        const d = this.barDrag;
+        if (!d) return;
+        if (d.axis === "x") this.scrollX = d.sx + (e.position.x - d.x) * d.per; else this.scrollY = d.sy + (e.position.y - d.y) * d.per;
+        cx.notify();
+      })
       .on_mouse_up("left", (_e, cx) => endDrag(cx))
       .on_hover((over, cx) => { if (!over) endDrag(cx); })
       .children(kids)
       .when(!this.files.length, (e) => e.child(empty))
       .when(this.files.length > 0 && !blocks.length, (e) => e.child(div().p(8).text_color(t.dim).child(`No changed files match "${this.filter.trim()}"`)))
       .when(blocks.length > 0 && blocks.every((b) => this.viewedState(b.f.path) === "viewed"), (e) => e.child(div().absolute().top(blocks.at(-1).bottom - sy + 8).px(14).text_color(t.dim).child(`All ${blocks.length} ${blocks.length < this.files.length ? "matching " : ""}files viewed`)))
-      .when(Boolean(track), (e) => e.child(track));
+      .when(Boolean(track), (e) => e.child(track))
+      .when(Boolean(trackX), (e) => e.child(trackX));
   }
   // The next (+1) or previous (-1) file in the list, from the shown one.
   step(by, cx) {
@@ -824,7 +858,8 @@ export default class Changes extends View {
   measure() {
     const ch = charOf(this.fontSize), digits = String(Math.max(0, ...this.rows.map((r) => r.number ?? 0))).length;
     this.gutter = Math.max(30, Math.ceil(digits * ch + 10));
-    this.diffWidth = Math.max(300, ...(this.lines ?? []).map((line) => Math.ceil(line.length * ch) + this.gutter + 36));
+    // From the spans as drawn (tabs expanded), so a tab-indented line scrolls to its end.
+    this.diffWidth = this.rows.reduce((w, r) => Math.max(w, Math.ceil(r.spans.reduce((n, s) => n + s.text.length, 0) * ch) + this.gutter + 36), 300);
     this.rebuild();
   }
 
@@ -841,6 +876,24 @@ export default class Changes extends View {
     setShared(FULL, !this.full());
     for (const p of new Set([...this.views.keys(), this.open].filter(Boolean))) this.withView(p, () => { this.unfolded = new Set(); this.rebuild(); });
     cx.notify();
+  }
+  // Long lines wrapped to the panel's width, or one row each and scrolled sideways.
+  wrap() { return shared(WRAP) === true; }
+  toggleWrap(cx) {
+    setShared(WRAP, !this.wrap());
+    for (const p of new Set([...this.views.keys(), this.open].filter(Boolean))) this.withView(p, () => this.rebuild());
+    cx.notify();
+  }
+  // How many characters fit on a wrapped row: the panel less the card's frame,
+  // the gutter, the sign column and the scrollbar.
+  wrapCols() { return Math.max(20, Math.floor(((this.size?.width ?? 368) - this.gutter - 52) / charOf(this.fontSize))); }
+  // A row's visual lines when wrapping (a hunk header stays one truncated line);
+  // kept on the row until the column count changes.
+  wrapped(r) {
+    if (r.kind === "@") return [r.spans];
+    const cols = this.wrapCols();
+    if (r.wrapCols !== cols) { r.wrapCols = cols; r.wrapLines = wrapSpans(r.spans, cols); }
+    return r.wrapLines;
   }
   // Just the changed files, or their diffs. `at`: back to the diffs with that
   // file expanded and scrolled to.
@@ -869,9 +922,10 @@ export default class Changes extends View {
     const target = this.target();
     if (target) reach(target.from, target.to);
     const items = [];
-    this.builtFull = this.full();
+    this.builtFull = this.full(); this.builtWrap = this.wrap();
+    const wrap = this.builtWrap;
     this.rows.forEach((r, i) => {
-      if (r.gap === undefined || this.shown(r.gap, keep)) items.push({ key: `r:${i}`, kind: "row", i, height: this.row });
+      if (r.gap === undefined || this.shown(r.gap, keep)) items.push({ key: `r:${i}`, kind: "row", i, height: wrap ? this.row * this.wrapped(r).length : this.row });
       else if (this.gaps[r.gap][0] === i) items.push({ key: `f:${r.gap}`, kind: "fold", gap: r.gap, count: this.gaps[r.gap].length, height: this.row });
     });
     const under = new Map(), editing = this.composer?.editing ?? null;
@@ -1087,6 +1141,22 @@ export default class Changes extends View {
           .children(commits)));
   }
 
+  // The header's ⋯ menu: view options that don't each need a button of their own.
+  optionsMenu(t) {
+    const open = Boolean(this.choosingOptions);
+    const trigger = div().id("options").size(24).flex().items_center().justify_center().rounded(6).border_1().border_color(open ? t.accent : t.border).text_color(open ? t.foreground : t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip("View options").child(svg("mods/my-review/ellipsis.svg").size(13));
+    const option = (id, label, keyHint, on, action) => h_flex().id(id).px(10).py(6).gap(10).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.choosingOptions = false; action(cx); cx.notify(); })
+      .child(on ? svg("mods/my-review/check.svg").size(12).text_color(t.accent) : div().w(12))
+      .child(div().flex_1().text_size(12).child(label))
+      .child(div().text_size(11).font_family(codeFont()).text_color(t.muted).child(keyHint));
+    return Popover.new("options-menu").anchor("top_right").open(open).on_open_change((o, cx) => { this.choosingOptions = o; cx.notify(); })
+      .trigger(trigger)
+      .content(v_flex().mt(4).min_w(200).p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_md()
+        .child(option("option-wrap", "Wrap long lines", "w", this.wrap(), (cx) => this.toggleWrap(cx))));
+  }
+
   // A panel under 600px has no room for a column beside the diff.
   narrow() { return (this.size?.width ?? 368) < 600; }
 
@@ -1144,12 +1214,23 @@ export default class Changes extends View {
     // Added and removed rows get a clear tint (stronger when targeted), a
     // colored sign column and a tinted gutter, like a GitHub diff.
     const tint = kind === "+" ? colors.added : kind === "-" ? colors.removed : null;
+    const text = (list) => list.map((s) => s.cls ? div().text_color(colors[s.cls] ?? t.foreground).child(s.text) : div().child(s.text));
+    // Wrapped onto several lines: the number and sign sit on the first line.
+    const lines = this.wrap() ? this.wrapped(this.rows[i]) : null;
+    if (lines && lines.length > 1) {
+      return h_flex().w_full().h(it.height).flex_none().items_start().cursor_pointer().border_l(2).border_color(on ? t.accent : mark ? t.accent + "66" : NONE)
+        .when(Boolean(tint), (e) => e.bg(tint + (on ? "5c" : "30")))
+        .when(!tint && on, (e) => e.bg(t.selected))
+        .child(v_flex().w(this.gutter).h_full().flex_none().items_end().pr(4).when(Boolean(tint), (e) => e.bg(tint + "26")).text_color(on ? t.foreground : tint ? t.foreground + "cc" : t.dim).child(h_flex().h(this.row).child(number === undefined ? "" : String(number))))
+        .child(v_flex().w(16).flex_none().items_center().font_bold().text_color(tint ?? NONE).child(h_flex().h(this.row).child(kind === "+" ? "+" : kind === "-" ? "−" : " ")))
+        .child(v_flex().flex_1().min_w(0).overflow_hidden().children(lines.map((l) => h_flex().h(this.row).flex_none().whitespace_nowrap().children(text(l)))));
+    }
     return h_flex().w_full().h(this.row).flex_none().cursor_pointer().border_l(2).border_color(on ? t.accent : mark ? t.accent + "66" : NONE)
       .when(Boolean(tint), (e) => e.bg(tint + (on ? "5c" : "30")))
       .when(!tint && on, (e) => e.bg(t.selected))
       .child(div().w(this.gutter).flex_none().text_right().pr(4).when(Boolean(tint), (e) => e.bg(tint + "26")).text_color(on ? t.foreground : tint ? t.foreground + "cc" : t.dim).child(number === undefined ? "" : String(number)))
       .child(div().w(16).flex_none().text_center().font_bold().text_color(tint ?? NONE).child(kind === "+" ? "+" : kind === "-" ? "−" : " "))
-      .child(h_flex().flex_1().min_w(0).overflow_hidden().child(h_flex().flex_none().ml(-(this.scrollX ?? 0)).whitespace_nowrap().children(spans.map((s) => s.cls ? div().text_color(colors[s.cls] ?? t.foreground).child(s.text) : div().child(s.text)))));
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().child(h_flex().flex_none().ml(-(this.scrollX ?? 0)).whitespace_nowrap().children(text(spans))));
   }
 
   render(cx) {
@@ -1160,7 +1241,7 @@ export default class Changes extends View {
     const size = codeSize();
     if (size !== this.fontSize) { this.fontSize = size; this.row = rowOf(size); for (const p of new Set([...this.views.keys(), this.open].filter(Boolean))) this.withView(p, () => this.measure()); }
     // "Full file" may have been switched in another copy of the panel.
-    else if (this.full() !== this.builtFull) this.rebuild();
+    else if (this.full() !== this.builtFull || this.wrap() !== this.builtWrap) this.rebuild();
     // Files only switched off (here or in another copy): load the diffs it skipped.
     const filesOnly = this.filesOnly();
     if (this.wasFilesOnly && !filesOnly) for (const f of this.files.filter((f) => this.isExpanded(f.path)).slice(0, 60)) this.ensureLoaded(f.path, cx);
@@ -1190,8 +1271,9 @@ export default class Changes extends View {
         else if (e.key === "escape" && this.composer) { this.closeComposer(cx); cx.stop_propagation(); }
         else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control) && this.composer) { this.addComment(cx); cx.stop_propagation(); }
         // Moving through the files (viewed.js): j/k next and previous, v viewed, f files only. Not while typing.
-        else if (!this.typing && !this.filtering && !this.composer && !e.modifiers?.platform && !e.modifiers?.control && !e.modifiers?.alt && ["j", "k", "v", "e", "f", "/"].includes(e.key)) {
+        else if (!this.typing && !this.filtering && !this.composer && !e.modifiers?.platform && !e.modifiers?.control && !e.modifiers?.alt && ["j", "k", "v", "e", "f", "w", "/"].includes(e.key)) {
           if (e.key === "/") this.filterInput.focus();
+          else if (e.key === "w") this.toggleWrap(cx);
           else if (e.key === "e") this.editFile(this.open, cx);
           else if (e.key === "f") this.toggleFilesOnly(cx);
           else if (e.key === "v") { if (this.open) this.toggleViewed(this.open, cx); } else this.step(e.key === "j" ? 1 : -1, cx);
@@ -1212,6 +1294,7 @@ export default class Changes extends View {
         .when(this.gaps?.length > 0 && !this.filesOnly(), (e) => e.child(div().id("full-file").size(24).flex().items_center().justify_center().rounded(6).border_1().border_color(this.full() ? t.accent : t.border).bg(this.full() ? t.accent + "22" : NONE).text_color(this.full() ? t.accent : t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip(this.full() ? "Fold the unchanged lines" : "Show the whole file").on_click((_e, cx) => this.toggleFull(cx))
           .child(svg(this.full() ? "mods/my-review/fold-vertical.svg" : "mods/my-review/unfold-vertical.svg").size(13))))
+        .child(this.optionsMenu(t))
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
         .when(n > 0, (e) => e.child(link("review-discard", "Discard", (_e, cx) => this.setComments([], cx))).child(button("review-submit", `Submit review · ${n}`, true, (_e, cx) => this.submit(cx))))
         .when(n === 0 && canAsk, (e) => e.child(button("ask", "Ask about diff", false, (_e, cx) => this.askAbout(null, cx)))))
