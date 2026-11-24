@@ -52,6 +52,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list, VirtualListScrollHandle, Popover } from "gpui-base";
 import { spaces, panes, focused, exec, run, notify, appHome, readTextFile, watchFolder, theme, settings, nextCommand, props, shared, setShared } from "herdr";
 import { tokenize, languageOf } from "./highlight.js";
+import { emphasize } from "./intraline.js";
 import { ask } from "./ask.js";
 import { palette } from "./palette.js";
 import { Dialog } from "./dialog.js";
@@ -88,6 +89,8 @@ function location() {
 }
 const key = () => JSON.stringify(location());
 const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
+// A #rrggbb color scaled toward black by `f` (0–1); other forms come back as is.
+const darken = (c, f) => /^#[0-9a-f]{6}$/i.test(c) ? "#" + [1, 3, 5].map((i) => Math.round(parseInt(c.slice(i, i + 2), 16) * (1 - f)).toString(16).padStart(2, "0")).join("") : c;
 const NONE = "#00000000", SENT = "my-review.sent", DRAFTS = "my-review.drafts", SCOPE = "my-review.scope";
 // The review scopes, in picker order; "commit" (one picked commit vs its
 // parent) is chosen from the log, not cycled. A scope's id is its name, or
@@ -120,9 +123,11 @@ const descKey = (d) => `${d.kind}|${d.number}|${d.text}`;
 // in by fillGaps): a context row with `gap` set to its run's number and no hunk.
 // The new side (context, added, unchanged) and the removed lines each keep
 // their own tokenizer state, so a comment opened in one isn't carried into the other.
+// Paired removed and added lines then get their changed words marked (intraline.js).
+const untab = (text) => text.replace(/\t/g, "    ");
 function diffRows(lines, lang) {
   let old = 1, next = 1, state = null, oldState = null, hunk = -1, gap = -1, inGap = false;
-  return lines.map((line, i) => {
+  return emphasize(lines.map((line, i) => {
     const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
     if (match) { old = +match[1]; next = +match[2]; oldState = null; hunk = i; inGap = false; return { kind: "@", text: line, hunk: i, spans: [{ text: line, cls: "" }] }; }
     const kind = line[0];
@@ -134,11 +139,11 @@ function diffRows(lines, lang) {
     else row = { kind: "", text: line };
     if (kind !== "=") inGap = false;
     row.hunk = kind === "=" ? -1 : hunk;
-    const removed = kind === "-", t = tokenize(row.text.replace(/\t/g, "    "), lang, removed ? oldState : state);
+    const removed = kind === "-", t = tokenize(untab(row.text), lang, removed ? oldState : state);
     row.spans = t.spans;
     if (removed) oldState = t.state; else if (row.kind) state = t.state;
     return row;
-  });
+  }), (r) => untab(r.text));
 }
 
 // The diff's lines with the file's unchanged lines around and between the
@@ -1214,7 +1219,8 @@ export default class Changes extends View {
     // Added and removed rows get a clear tint (stronger when targeted), a
     // colored sign column and a tinted gutter, like a GitHub diff.
     const tint = kind === "+" ? colors.added : kind === "-" ? colors.removed : null;
-    const text = (list) => list.map((s) => s.cls ? div().text_color(colors[s.cls] ?? t.foreground).child(s.text) : div().child(s.text));
+    // Changed words (s.emph) sit on a deeper shade of the row's color.
+    const text = (list) => list.map((s) => div().when(Boolean(s.cls), (e) => e.text_color(colors[s.cls] ?? t.foreground)).when(Boolean(s.emph && tint), (e) => e.bg(darken(tint, 0.3) + "66")).child(s.text));
     // Wrapped onto several lines: the number and sign sit on the first line.
     const lines = this.wrap() ? this.wrapped(this.rows[i]) : null;
     if (lines && lines.length > 1) {
