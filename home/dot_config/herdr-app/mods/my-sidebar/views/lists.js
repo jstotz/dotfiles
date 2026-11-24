@@ -209,8 +209,15 @@ export class Lists {
   // Tabs side by side from the left, the picked one filled.
   tabBar(t, view) {
     const waiting = this.hasTasks() ? tasksWaiting() : { count: 0, urgent: false };
-    // Agents waiting on me tint the Agents badge, which keeps the total.
-    const needed = agents().filter((a) => a.status === "blocked").length;
+    // Agents waiting on me tint the Agents badge, which keeps the total; failing that,
+    // agents that finished while I wasn't looking tint it the done color.
+    const all = agents();
+    const needed = all.filter((a) => a.status === "blocked").length;
+    const unseen = all.filter((a) => a.status === "done").length;
+    const agentsTint = needed ? t.blocked : unseen ? t.done : null;
+    const agentsTip = needed
+      ? `${needed} ${needed === 1 ? "agent needs" : "agents need"} you`
+      : `${unseen} ${unseen === 1 ? "agent" : "agents"} finished`;
     const tab = (id, label, count, alert = false, tint = null) =>
       h_flex()
         .id(`lists-tab-${id}`)
@@ -262,8 +269,9 @@ export class Lists {
           .gap(2)
           .child(tab("spaces", "Spaces", null))
           .child(
-            tab("agents", "Agents", view.count, false, needed ? t.blocked : null)
-              .when(needed > 0, (el) => el.tooltip(`${needed} ${needed === 1 ? "agent needs" : "agents need"} you`)),
+            tab("agents", "Agents", view.count, false, agentsTint).when(Boolean(agentsTint), (el) =>
+              el.tooltip(agentsTip),
+            ),
           )
           // Filled while a review request waits: someone's blocked on me.
           .when(this.hasTasks(), (el) =>
