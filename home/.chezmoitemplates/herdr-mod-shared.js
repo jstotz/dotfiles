@@ -6,7 +6,7 @@
 // Edit this source (home/.chezmoitemplates/herdr-mod-shared.js) and apply;
 // `chezmoi re-add` can't write a deployed copy back to it. It's a template,
 // so the source escapes literal double braces, as in the stub line above.
-import { panes } from "herdr";
+import { panes, shared } from "herdr";
 
 // ── Tab titles (my-tabs, my-sidebar, my-picker) ─────────────────────────────
 
@@ -52,4 +52,19 @@ export function tabLabel(tab, lead = tabLead(tab)) {
   const base = tab.named ? tab.name : (lead?.program?.name ?? "Terminal");
   const live = lead?.program?.agent && herdrNamed(tab, lead) ? liveTitle(lead) : "";
   return live || base;
+}
+
+// ── A space's pull requests (my-picker) ─────────────────────────────────────
+
+// The PRs my-sidebar found for a space's checkout, from its cache in shared
+// "gh.prs" (my-sidebar/git/pr-status.js), keyed by [machine, folder]. The folder
+// is where the space's first terminal is, as my-sidebar's spaceFolder() picks it.
+// A cached entry for another branch than the one checked out there is stale.
+export function spacePRs(space, all = panes()) {
+  const tabs = new Set((space.tabs ?? []).map((tab) => tab.id));
+  const folder = all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
+  const entry = shared("gh.prs")?.data?.[JSON.stringify([space.machine ?? null, folder])];
+  const branch = all.find((p) => tabs.has(p.tab) && p.cwd === folder)?.branch;
+  if (!Array.isArray(entry?.prs) || (branch && entry.branch !== branch)) return [];
+  return entry.prs.filter((pr) => pr?.number);
 }

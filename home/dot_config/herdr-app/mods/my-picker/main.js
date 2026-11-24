@@ -1,6 +1,6 @@
 // Go to a tab. Drops from the Terminals layout's space chip (popup, at: "top"). Spaces with
 // something that needs you come first, quiet spaces (no agent running)
-// fold into "earlier". Type to filter, ↑/↓ and Enter to go, ctrl+d to close
+// fold into "earlier". Type to filter (a space's PR number, "123" or "#123", too), ↑/↓ and Enter to go, ctrl+d to close
 // a tab, Esc to leave. Last rows: new work (a tab here, a space on this
 // computer or on each connected machine).
 //
@@ -12,7 +12,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
-import { tabLabel, tabLead } from "./shared.js";
+import { tabLabel, tabLead, spacePRs } from "./shared.js";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -82,21 +82,22 @@ export default class Picker extends View {
       return n;
     };
     const groups = spaces().map((w) => {
+      const prs = spacePRs(w, shown).map((pr) => `#${pr.number}`);
       const ctxs = w.tabs
         .map((ctx) => {
           const mine = all.filter((a) => a.tab === ctx.id);
           const title = tabLabel(ctx, tabLead(ctx, shown));
           return { w, ctx, title, mine, team: teamOf(mine.map((a) => a.address)) };
         })
-        .filter((c) => !f || [w.name, c.title, c.ctx.name, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase().includes(f));
-      return { w, ctxs };
+        .filter((c) => !f || [w.name, ...prs, c.title, c.ctx.name, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase().includes(f));
+      return { w, prs, ctxs };
     });
     const busy = groups.filter((p) => p.w.status && p.ctxs.length);
     const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
     busy.sort((a, b) => (b.w.status === "blocked") - (a.w.status === "blocked"));
     const out = [];
     const add = (p) => {
-      out.push({ kind: "head", w: p.w });
+      out.push({ kind: "head", w: p.w, prs: p.prs });
       for (const c of p.ctxs) out.push({ kind: "ctx", ...c });
     };
     busy.forEach(add);
@@ -173,7 +174,8 @@ export default class Picker extends View {
           .font_semibold()
           .text_color(t.dim)
           .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...r.w.name][0]?.toUpperCase() ?? "?"))
-          .child(r.w.name);
+          .child(r.w.name)
+          .when(r.prs.length > 0, (el) => el.child(div().font_normal().child(r.prs.join(" "))));
       }
       if (r.kind === "earlier") {
         return h_flex()
