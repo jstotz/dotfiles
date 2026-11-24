@@ -209,7 +209,9 @@ export class Lists {
   // Tabs side by side from the left, the picked one filled.
   tabBar(t, view) {
     const waiting = this.hasTasks() ? tasksWaiting() : { count: 0, urgent: false };
-    const tab = (id, label, count, alert = false) =>
+    // Agents waiting on me tint the Agents badge, which keeps the total.
+    const needed = agents().filter((a) => a.status === "blocked").length;
+    const tab = (id, label, count, alert = false, tint = null) =>
       h_flex()
         .id(`lists-tab-${id}`)
         .px(10)
@@ -227,7 +229,9 @@ export class Lists {
         .on_click((_e, cx) => this.pick(id, cx))
         .child(label)
         // The count badge the group headers use; filled when it asks for attention.
-        .when(count !== null && !alert, (el) => el.child(Badge(count)))
+        .when(count !== null && !alert, (el) =>
+          el.child(tint ? Badge(count).border_color(tint).text_color(tint) : Badge(count)),
+        )
         .when(alert, (el) =>
           el.child(
             div()
@@ -257,7 +261,10 @@ export class Lists {
           .flex_1()
           .gap(2)
           .child(tab("spaces", "Spaces", null))
-          .child(tab("agents", "Agents", view.count))
+          .child(
+            tab("agents", "Agents", view.count, false, needed ? t.blocked : null)
+              .when(needed > 0, (el) => el.tooltip(`${needed} ${needed === 1 ? "agent needs" : "agents need"} you`)),
+          )
           // Filled while a review request waits: someone's blocked on me.
           .when(this.hasTasks(), (el) =>
             el.child(tab("tasks", "Tasks", waiting.count || null, waiting.urgent)),
