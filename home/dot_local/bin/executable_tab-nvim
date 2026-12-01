@@ -1,0 +1,2 @@
+#!/bin/zsh -l
+exec bun "$HOME/.local/lib/tab-nvim/main.ts" "$@"
