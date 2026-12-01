@@ -100,6 +100,10 @@ const SIDE_MIN = 48;
 const NAME_LINE = 18;
 // localStorage key for the last run's Git reads (see loadGitCache).
 const GIT_CACHE = "git.cache";
+// The longest a new space stays hidden waiting for its first Git read, so it
+// appears under its repo or parent instead of jumping there. Reads usually land
+// well within it; it only runs out when Git can't be asked (a machine away).
+const NEW_SPACE_WAIT_MS = 5000;
 // "#1098" in a space's name, not inside a word or a URL ("a#1", "&#38;", "/#2").
 const ISSUE_REF = /(?<![\w&/#])#([1-9][0-9]*)\b/g;
 
@@ -301,10 +305,15 @@ export class Spaces {
     if (this.refreshing) return;
     this.refreshing = true;
     cx.spawn(async (cx) => {
+      // Places never read go first: a new space stays hidden until its read lands
+      // (see `ordered`), so it mustn't wait behind a round of rereads.
       while (this.pending.size) {
         const keys = [...this.pending];
-        this.pending.clear();
-        for (const key of keys) await this.check(key, cx);
+        const key = keys.find((k) => !(k in this.git)) ?? keys[0];
+        this.pending.delete(key);
+        await this.check(key, cx);
+        // Drawn as soon as it's known, not after the rest of the queue.
+        if (!this.stale.has(key)) cx.notify();
       }
       this.refreshing = false;
       this.saveGitCache();
@@ -455,7 +464,7 @@ export class Spaces {
     const ready = (w) =>
       this.shown.has(w.id) ||
       checkoutKey(w, ps) in this.git ||
-      Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+      Date.now() - (this.born[w.id] ??= Date.now()) > NEW_SPACE_WAIT_MS;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
     const all = sp
       .map((w, i) => ({ w, i, g: this.git[checkoutKey(w, ps)] ?? null }))
