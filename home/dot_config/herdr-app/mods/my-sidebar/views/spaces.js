@@ -17,6 +17,7 @@ import {
   window,
   layout,
   appHome,
+  home,
   checking,
   exec,
   readTextFile,
@@ -90,6 +91,9 @@ function glyph(status) {
 function tone(t, status) {
   return t[status] ?? t.unknown;
 }
+
+// Same tile style as the dotfiles favicon, relative to the app folder like favicons.
+const HOME_AVATAR = "mods/my-sidebar/avatars/home.svg";
 
 // The room a branch keeps beside a name on one line. A name never shrinks: one that
 // wouldn't fit beside this much branch (and the PR) wraps over more lines, and the
@@ -1380,7 +1384,8 @@ export class Spaces {
       .child(`#${number}`);
   }
 
-  // The repo's favicon from its main branch when it has one (git/favicons.js), else its
+  // The home tile for my home folder's space, else the repo's favicon from its main
+  // branch when it has one (git/favicons.js), else its
   // first letter on the space's color, which also stands in while the image loads.
   avatar(w, t) {
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
@@ -1395,7 +1400,9 @@ export class Spaces {
         .font_bold()
         .text_color("#ffffff")
         .child([...w.name][0]?.toUpperCase() ?? "?");
-    const icon = favicons.path(this.git[checkoutKey(w, this.panes())]?.repo);
+    const icon = this.isHomeSpace(w)
+      ? HOME_AVATAR
+      : favicons.path(this.git[checkoutKey(w, this.panes())]?.repo);
     if (!icon) return letter(h_flex().size(18).flex_none());
     return Avatar.new()
       .size(18)
@@ -1404,6 +1411,13 @@ export class Spaces {
       .overflow_hidden()
       .image(AvatarImage.new(icon).size_full())
       .fallback(letter(AvatarFallback.new().flex().size_full()));
+  }
+
+  // A local space in my home folder: where scratch spaces gather.
+  isHomeSpace(w) {
+    if (w.machine) return false;
+    const folder = spaceFolder(w, this.panes())?.replace(/\/+$/, "");
+    return folder === "~" || folder === home().replace(/\/+$/, "");
   }
 
   compact({ w, i }, t) {
