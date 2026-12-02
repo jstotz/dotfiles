@@ -6,9 +6,11 @@ Then publish an artifact for me that covers:
 
 - What the PR does and why, in a few sentences.
 - The major design decisions and architectural choices it makes, the alternatives it passed over, and how it fits with the existing code.
-- Findings: the areas I should look into in more detail, such as risky or subtle changes, missing tests, edge cases, and behaviour changes that aren't obvious from the diff. Look especially for changes that go beyond the PR's stated goal, or the goal of the issue it references: a refactoring done along the way, a widely used service or shared helper touched as a side effect, a change in behaviour for callers the PR isn't about. These aren't necessarily problems, but they're easy to miss because they don't look core to the PR, so flag them and say who else they affect. Give each finding its own numbered section with an anchor, link it to its file and line on GitHub, and leave a "Decision: undecided" line in it.
+- Findings: the areas I should look into in more detail, such as risky or subtle changes, missing tests, edge cases, and behaviour changes that aren't obvious from the diff. Look especially for changes that go beyond the PR's stated goal, or the goal of the issue it references: a refactoring done along the way, a widely used service or shared helper touched as a side effect, a change in behaviour for callers the PR isn't about. These aren't necessarily problems, but they're easy to miss because they don't look core to the PR, so flag them and say who else they affect. Give each finding its own numbered section with an anchor, link it to the change on GitHub, and leave a "Decision: undecided" line in it.
 - Open questions: an empty section, with a line saying there are none yet, for things I've flagged but haven't decided on.
 - Draft comments: an empty section, with a line saying none are drafted yet, where the comments I decide to leave will go.
+
+Whenever the artifact links to a change in the PR (findings, draft comments, anywhere else), link to that spot in the diff on the PR's "Files changed" tab, so I see the change itself, not just the finished code at that line. Link to code outside the diff only when you mean the surrounding code rather than the change.
 
 I'll then walk through the artifact with you and ask questions. As we go, keep it up to date:
 
