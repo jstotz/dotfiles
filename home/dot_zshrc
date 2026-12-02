@@ -62,6 +62,7 @@ alias gcl='git clone'
 alias vim='nvim'
 alias vi='nvim'
 alias vimdiff='nvim -d'
+alias claude-axlebot='CLAUDE_CONFIG_DIR="$HOME/.claude-axlebot" claude'
 
 (( $+commands[mise] )) && eval "$(mise activate zsh)"
 (( $+commands[direnv] )) && eval "$(direnv hook zsh)"
