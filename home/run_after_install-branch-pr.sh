@@ -8,7 +8,7 @@
 # the new source before changing the commit.
 set -eu
 
-commit=860626068cb7e32a1db96b2f66baadc271d5667a
+commit=3ffc52b6d00fdffc897bf678973f900e826c27e9
 app_home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 marker=${XDG_DATA_HOME:-$HOME/.local/share}/herdr-branch-pr/installed-commit
 
