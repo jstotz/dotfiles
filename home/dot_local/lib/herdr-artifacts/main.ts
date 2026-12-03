@@ -26,6 +26,7 @@ export type Artifact = {
   titled?: string;
   name?: string;
   share?: string;
+  slug?: string;
 };
 
 // checked: when the title was read; searched: when other folders' sessions were last searched for it.
@@ -83,7 +84,15 @@ const text = (content: unknown) => {
 const basename = (path: unknown) => (typeof path === 'string' ? path.split('/').pop()!.replace(/\.[a-z]+$/i, '') : null);
 
 // What one tool call says about artifacts: the URL it made or touched, and its title.
-export type Hit = { url: string; created: boolean; title: string | null; description: string | null; name?: string | null; share?: string };
+// The artifacts connector names a page by a UUID slug, but its link uses a different
+// short id: a call's slug is kept so the two can be told to be one page.
+export type Hit = { url: string; created: boolean; title: string | null; description: string | null; name?: string | null; share?: string; slug?: string };
+
+// The link the connector's answer gives for a slug ({"slug":…,"url":…}), or one built from the slug.
+function slugUrl(slug: string, result: string) {
+  const pair = new RegExp(`"slug":"${slug}"[^{}]*?"url":"(${URL.source})"|"url":"(${URL.source})"[^{}]*?"slug":"${slug}"`).exec(result);
+  return pair?.[1] ?? pair?.[2] ?? `https://claude.ai/artifact/${slug}`;
+}
 
 // A Claude Docs read: the doc's name and its share link, from the JSON it starts with
 // ({"value":{"name":…},"frame":{"artifactUrl":…}}), or a first heading.
@@ -125,10 +134,11 @@ export function fromCall(name: string, input: any, result: string): Hit | null {
   }
   if (name === 'mcp__claude-artifacts__publish_files') {
     const url = result.match(URL)?.[0];
-    return url ? { url, created: true, title: input.title ?? null, description: null } : null;
+    const slug = result.match(/"slug":"([A-Za-z0-9-]+)"/)?.[1];
+    return url ? { url, created: true, title: input.title ?? null, description: null, ...(slug && { slug }) } : null;
   }
   if (name.startsWith('mcp__claude-artifacts__') && typeof input.slug === 'string' && /^[A-Za-z0-9-]+$/.test(input.slug)) {
-    return { url: `https://claude.ai/artifact/${input.slug}`, created: false, title: null, description: null };
+    return { url: slugUrl(input.slug, result), created: false, title: null, description: null, slug: input.slug };
   }
   return null;
 }
@@ -141,6 +151,7 @@ export function record(found: Map<string, Artifact>, hit: Hit, at: string, sessi
   a.description = hit.description ?? a.description;
   if (hit.name) a.name = hit.name;
   if (hit.share && hit.share !== hit.url) a.share = hit.share;
+  if (hit.slug) a.slug = hit.slug;
   if (at < a.first) a.first = at;
   if (at > a.last) a.last = at;
   if (!a.sessions.includes(session)) a.sessions.push(session);
@@ -208,7 +219,9 @@ export async function artifacts(folders: string[]) {
     if (!a.title && a.name) a.title = fromName(a.name);
     delete a.titled; delete a.name;
   }
-  return merge([...found.values()]).sort((a, b) => b.last.localeCompare(a.last));
+  const list = merge([...found.values()]);
+  for (const a of list) delete a.slug;
+  return list.sort((a, b) => b.last.localeCompare(a.last));
 }
 
 // An artifact these folders only used was often made in another one: find the
@@ -247,10 +260,28 @@ async function titlesFromElsewhere(found: Map<string, Artifact>, scanned: Set<st
   if (changed) saveTitles(titles);
 }
 
-// A doc can show up twice: by its share link (/artifact/<slug>) and by its id
-// (/code/artifact/<id>). They're one doc when a read of the id gave that share
-// link, or failing that when they have the same title: keep the share link.
+function fold(into: Artifact, a: Artifact) {
+  into.title ??= a.title;
+  into.created ||= a.created;
+  if (a.first < into.first) into.first = a.first;
+  if (a.last > into.last) into.last = a.last;
+  for (const s of a.sessions) if (!into.sessions.includes(s)) into.sessions.push(s);
+  into.description ??= a.description;
+}
+
+// One artifact can show up twice. A page: by its link and by a link built from the
+// connector's slug, when no answer paired the two; the slug says they're one.
+// A doc: by its share link (/artifact/<slug>) and by its id (/code/artifact/<id>).
+// They're one doc when a read of the id gave that share link, or failing that when
+// they have the same title: keep the share link.
 export function merge(list: Artifact[]) {
+  const bySlug = new Map<string, Artifact>();
+  for (const a of list) if (a.slug && a.url !== `https://claude.ai/artifact/${a.slug}`) bySlug.set(a.slug, a);
+  list = list.filter((a) => {
+    const into = a.slug && a.url === `https://claude.ai/artifact/${a.slug}` ? bySlug.get(a.slug) : undefined;
+    if (into) fold(into, a);
+    return !into;
+  });
   const byTitle = new Map<string, Artifact>(), byUrl = new Map<string, Artifact>();
   for (const a of list) {
     if (/\/code\/artifact\//.test(a.url)) continue;
@@ -265,12 +296,7 @@ export function merge(list: Artifact[]) {
       if (a.share) { a.url = a.share; delete a.share; }
       return true;
     }
-    into.title ??= a.title;
-    into.created ||= a.created;
-    if (a.first < into.first) into.first = a.first;
-    if (a.last > into.last) into.last = a.last;
-    for (const s of a.sessions) if (!into.sessions.includes(s)) into.sessions.push(s);
-    into.description ??= a.description;
+    fold(into, a);
     return false;
   });
 }

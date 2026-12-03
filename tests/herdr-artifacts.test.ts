@@ -83,3 +83,24 @@ test('a page title comes from the HTML a session wrote or edited', () => {
   expect(writtenTitle('Edit', { file_path: '/t/p.html', new_string: '<title>Renamed</title>' })).toBe('Renamed');
   expect(writtenTitle('Write', { file_path: '/t/notes.md', content: '<title>x</title>' })).toBeNull();
 });
+
+test('the artifacts connector: a slug resolves to the link its answer pairs it with', () => {
+  const slug = '96115e03-ec48-4f21-8487-d6fddb4c762d';
+  const published = fromCall('mcp__claude-artifacts__publish_files', { title: 'Review' },
+    `{"slug":"${slug}","title":"Review","url":"https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x"}`);
+  expect(published).toMatchObject({ url: 'https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x', created: true, slug });
+  const edited = fromCall('mcp__claude-artifacts__edit_version', { slug },
+    `{"seq":2,"slug":"${slug}","title":"Review","url":"https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x"}`);
+  expect(edited).toMatchObject({ url: 'https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x', created: false, slug });
+  expect(fromCall('mcp__claude-artifacts__get_artifact', { slug }, 'ok')?.url).toBe(`https://claude.ai/artifact/${slug}`);
+});
+
+test('a page seen by its link and by its slug is one entry, under its link', () => {
+  const slug = '96115e03-ec48-4f21-8487-d6fddb4c762d';
+  const found = new Map<string, Artifact>();
+  record(found, { url: 'https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x', created: true, title: 'Review', description: null, slug }, '2026-12-02T22:01:00Z', 's1');
+  record(found, { url: `https://claude.ai/artifact/${slug}`, created: false, title: null, description: null, slug }, '2026-12-03T15:22:00Z', 's2');
+  const list = merge([...found.values()]);
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ url: 'https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x', title: 'Review', created: true, last: '2026-12-03T15:22:00Z', sessions: ['s1', 's2'] });
+});
