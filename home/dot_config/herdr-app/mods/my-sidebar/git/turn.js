@@ -11,19 +11,17 @@ const later = (a, b) => ((a ?? "") > (b ?? "") ? a : b);
 const list = (names) => names.map((n) => `@${n}`).join(", ");
 
 /**
- * { on: [names], you, reason } for an open PR, or null when it waits on no one we can
- * name (closed, merged, or nothing known). `on` is empty while only checks are running.
+ * Each party an open PR waits on, as [{ on: [names], you, reason }]: empty when it waits
+ * on no one we can name (closed, merged, or nothing known). The author and the reviewers
+ * can owe a move at once (failing checks while a review is still requested), so each
+ * gets its own turn, the author's first. `on` is empty while only checks are running.
  * `me`: my login; `you` says the turn is mine.
  */
-export function prTurn(pr, me) {
-  if (pr?.state !== "OPEN") return null;
+export function prTurns(pr, me) {
+  if (pr?.state !== "OPEN") return [];
   const author = pr.author?.login ?? "";
   const turn = (on, reason) => ({ on, you: on.some((n) => same(n, me)), reason });
   const toAuthor = (reason) => turn(author ? [author] : [], reason);
-
-  if (pr.isDraft) return toAuthor("Draft");
-  if (pr.mergeStateStatus === "DIRTY") return toAuthor("Resolve conflicts");
-  if (pr.checks === "FAILURE" || pr.checks === "ERROR") return toAuthor("Fix failing checks");
 
   const reviews = (pr.latestReviews ?? []).filter((r) => r.author?.login && r.author.__typename !== "Bot");
   const authorAt = reviews
@@ -37,34 +35,50 @@ export function prTurn(pr, me) {
 
   const changes = others.filter((r) => r.state === "CHANGES_REQUESTED" && !asked(r.author.login));
   const unanswered = changes.filter(newer).map((r) => r.author.login);
-  if (unanswered.length) return toAuthor(`Address changes requested by ${list(unanswered)}`);
-  // The author pushed or replied since: back to whoever asked for changes, and anyone asked.
-  const rereview = [...requested, ...changes.map((r) => r.author.login)];
-  if (rereview.length) return turn(rereview, requested.length ? "Review requested" : "Re-review after changes");
-
   const comments = others.filter((r) => r.state === "COMMENTED" && newer(r)).map((r) => r.author.login);
-  if (comments.length) return toAuthor(`Reply to ${list(comments)}`);
 
-  if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return turn([], "Checks running");
-  if (pr.mergeStateStatus === "BEHIND") return toAuthor("Update the branch");
+  // What the author owes, in order of what blocks most.
+  let owed = null;
+  if (pr.isDraft) owed = "Draft";
+  else if (pr.mergeStateStatus === "DIRTY") owed = "Resolve conflicts";
+  else if (pr.checks === "FAILURE" || pr.checks === "ERROR") owed = "Fix failing checks";
+  else if (unanswered.length) owed = `Address changes requested by ${list(unanswered)}`;
+  else if (comments.length) owed = `Reply to ${list(comments)}`;
+
+  // Reviewers owe theirs whatever the author owes: drafts ask for early feedback too.
+  // Those who asked for changes the author has since answered owe a re-review.
+  const answered = changes.filter((r) => !newer(r)).map((r) => r.author.login);
+  const reviewers = [...requested, ...answered];
+  const reviewTurn = reviewers.length ? turn(reviewers, requested.length ? "Review requested" : "Re-review after changes") : null;
+
+  if (owed) return [toAuthor(owed), ...(reviewTurn ? [reviewTurn] : [])];
+  if (reviewTurn) return [reviewTurn];
+  if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return [turn([], "Checks running")];
+  if (pr.mergeStateStatus === "BEHIND") return [toAuthor("Update the branch")];
   const approved = pr.reviewDecision === "APPROVED" || (!pr.reviewDecision && pr.mergeStateStatus === "CLEAN");
-  if (approved) return toAuthor("Merge");
-  if (pr.reviewDecision === "REVIEW_REQUIRED") return toAuthor("Request a review");
-  return null;
+  if (approved) return [toAuthor("Merge")];
+  if (pr.reviewDecision === "REVIEW_REQUIRED") return [toAuthor("Request a review")];
+  return [];
 }
 
-/** "Waiting on you · Merge", "Waiting on you, @b · Review requested", "Checks running". */
-export function turnText(turn, me) {
-  if (!turn) return "";
-  if (!turn.on.length) return turn.reason;
-  const names = turn.on.map((n) => (same(n, me) ? "you" : `@${n}`));
-  return `Waiting on ${[...new Set(names)].join(", ")} · ${turn.reason}`;
+/** One line per turn, mine first: "Waiting on you · Review requested\nWaiting on @a · Draft". */
+export function turnText(turns, me) {
+  const line = (turn) => {
+    if (!turn.on.length) return turn.reason;
+    const names = turn.on.map((n) => (same(n, me) ? "you" : `@${n}`));
+    return `Waiting on ${[...new Set(names)].join(", ")} · ${turn.reason}`;
+  };
+  return [...turns.filter((t) => t.you), ...turns.filter((t) => !t.you)].map(line).join("\n");
 }
 
-/** The badge's short form: "you", "@alice", "@alice +2", or "" while checks run. */
-export function turnLabel(turn, me, max = 12) {
-  if (!turn?.on.length) return "";
-  if (turn.you) return "you";
-  const first = turn.on[0].length > max ? `${turn.on[0].slice(0, max - 1)}…` : turn.on[0];
-  return turn.on.length > 1 ? `@${first} +${turn.on.length - 1}` : `@${first}`;
+/** Whether any turn is mine. */
+export const yourTurn = (turns) => turns.some((t) => t.you);
+
+/** The badge's short form: "you" when any turn is mine, else the first turn's "@alice" or "@alice +2", or "" while checks run. */
+export function turnLabel(turns, me, max = 12) {
+  if (yourTurn(turns)) return "you";
+  const on = turns.find((t) => t.on.length)?.on;
+  if (!on) return "";
+  const first = on[0].length > max ? `${on[0].slice(0, max - 1)}…` : on[0];
+  return on.length > 1 ? `@${first} +${on.length - 1}` : `@${first}`;
 }

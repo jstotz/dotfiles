@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { prTurn, turnLabel, turnText } from '../home/dot_config/herdr-app/mods/my-sidebar/git/turn.js';
+import { prTurns, turnLabel, turnText } from '../home/dot_config/herdr-app/mods/my-sidebar/git/turn.js';
 
 const pr = (over: Record<string, unknown>) => ({
   number: 7,
@@ -18,56 +18,70 @@ const review = (login: string, state: string, submittedAt: string, __typename = 
 const BEFORE = '2026-11-01T00:00:00Z';
 const AFTER = '2026-11-03T00:00:00Z';
 
+const you = (on: string[], reason: string) => ({ on, you: on.includes('me'), reason });
+
 test('closed and merged PRs wait on no one', () => {
-  expect(prTurn(pr({ state: 'MERGED' }), 'me')).toBeNull();
-  expect(prTurn(pr({ state: 'CLOSED' }), 'me')).toBeNull();
+  expect(prTurns(pr({ state: 'MERGED' }), 'me')).toEqual([]);
+  expect(prTurns(pr({ state: 'CLOSED' }), 'me')).toEqual([]);
 });
 
 test('drafts, conflicts and failing checks are the author’s', () => {
-  expect(prTurn(pr({ isDraft: true }), 'me')).toEqual({ on: ['me'], you: true, reason: 'Draft' });
-  expect(prTurn(pr({ mergeStateStatus: 'DIRTY' }), 'me')?.reason).toBe('Resolve conflicts');
-  expect(prTurn(pr({ checks: 'FAILURE', reviewRequests: [{ login: 'alice' }] }), 'me')?.on).toEqual(['me']);
+  expect(prTurns(pr({ isDraft: true }), 'me')).toEqual([you(['me'], 'Draft')]);
+  expect(prTurns(pr({ mergeStateStatus: 'DIRTY' }), 'me')[0].reason).toBe('Resolve conflicts');
+  expect(prTurns(pr({ checks: 'FAILURE' }), 'me')).toEqual([you(['me'], 'Fix failing checks')]);
+});
+
+test('a review request still waits on the reviewer while the author owes a fix', () => {
+  const failing = pr({ author: { login: 'tommy' }, checks: 'FAILURE', reviewRequests: [{ login: 'me' }] });
+  expect(prTurns(failing, 'me')).toEqual([you(['tommy'], 'Fix failing checks'), you(['me'], 'Review requested')]);
+  const draft = pr({ author: { login: 'tommy' }, isDraft: true, reviewRequests: [{ login: 'alice' }] });
+  expect(prTurns(draft, 'me')).toEqual([you(['tommy'], 'Draft'), you(['alice'], 'Review requested')]);
 });
 
 test('a pending review request waits on the reviewer', () => {
-  const turn = prTurn(pr({ reviewRequests: [{ login: 'alice' }, { name: 'core' }] }), 'me');
-  expect(turn).toEqual({ on: ['alice', 'core'], you: false, reason: 'Review requested' });
-  expect(prTurn(pr({ author: { login: 'bob' }, reviewRequests: [{ login: 'Me' }] }), 'me')?.you).toBe(true);
+  expect(prTurns(pr({ reviewRequests: [{ login: 'alice' }, { name: 'core' }] }), 'me')).toEqual([
+    you(['alice', 'core'], 'Review requested'),
+  ]);
+  expect(prTurns(pr({ author: { login: 'bob' }, reviewRequests: [{ login: 'Me' }] }), 'me')[0].you).toBe(true);
 });
 
 test('requested changes wait on the author until it pushes or replies, then on the reviewer', () => {
   const asked = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', AFTER)] });
-  expect(prTurn(asked, 'me')).toEqual({ on: ['me'], you: true, reason: 'Address changes requested by @alice' });
+  expect(prTurns(asked, 'me')).toEqual([you(['me'], 'Address changes requested by @alice')]);
   const pushed = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', BEFORE)] });
-  expect(prTurn(pushed, 'me')).toEqual({ on: ['alice'], you: false, reason: 'Re-review after changes' });
+  expect(prTurns(pushed, 'me')).toEqual([you(['alice'], 'Re-review after changes')]);
   const replied = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', AFTER), review('me', 'COMMENTED', '2026-11-04')] });
-  expect(prTurn(replied, 'me')?.on).toEqual(['alice']);
+  expect(prTurns(replied, 'me')[0].on).toEqual(['alice']);
 });
 
-test('new review comments wait on the author', () => {
-  const turn = prTurn(pr({ author: { login: 'bob' }, latestReviews: [review('me', 'COMMENTED', AFTER)] }), 'me');
-  expect(turn).toEqual({ on: ['bob'], you: false, reason: 'Reply to @me' });
-  expect(prTurn(pr({ latestReviews: [review('alice', 'COMMENTED', BEFORE)], reviewDecision: 'REVIEW_REQUIRED' }), 'me')?.reason).toBe(
+test('new review comments wait on the author, alongside any review still owed', () => {
+  const turns = prTurns(pr({ author: { login: 'bob' }, latestReviews: [review('me', 'COMMENTED', AFTER)] }), 'me');
+  expect(turns).toEqual([you(['bob'], 'Reply to @me')]);
+  const both = pr({ latestReviews: [review('alice', 'COMMENTED', AFTER)], reviewRequests: [{ login: 'carol' }] });
+  expect(prTurns(both, 'me')).toEqual([you(['me'], 'Reply to @alice'), you(['carol'], 'Review requested')]);
+  expect(prTurns(pr({ latestReviews: [review('alice', 'COMMENTED', BEFORE)], reviewDecision: 'REVIEW_REQUIRED' }), 'me')[0].reason).toBe(
     'Request a review',
   );
 });
 
 test('bots’ reviews are ignored', () => {
-  expect(prTurn(pr({ latestReviews: [review('coderabbitai', 'COMMENTED', AFTER, 'Bot')] }), 'me')).toBeNull();
+  expect(prTurns(pr({ latestReviews: [review('coderabbitai', 'COMMENTED', AFTER, 'Bot')] }), 'me')).toEqual([]);
 });
 
 test('an approved PR waits on its author to merge, once checks finish', () => {
-  expect(prTurn(pr({ reviewDecision: 'APPROVED', checks: 'SUCCESS' }), 'me')?.reason).toBe('Merge');
-  expect(prTurn(pr({ mergeStateStatus: 'CLEAN' }), 'me')?.reason).toBe('Merge');
-  expect(prTurn(pr({ reviewDecision: 'APPROVED', checks: 'PENDING' }), 'me')).toEqual({ on: [], you: false, reason: 'Checks running' });
-  expect(prTurn(pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND' }), 'me')?.reason).toBe('Update the branch');
+  expect(prTurns(pr({ reviewDecision: 'APPROVED', checks: 'SUCCESS' }), 'me')[0].reason).toBe('Merge');
+  expect(prTurns(pr({ mergeStateStatus: 'CLEAN' }), 'me')[0].reason).toBe('Merge');
+  expect(prTurns(pr({ reviewDecision: 'APPROVED', checks: 'PENDING' }), 'me')).toEqual([you([], 'Checks running')]);
+  expect(prTurns(pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND' }), 'me')[0].reason).toBe('Update the branch');
 });
 
 test('text and label', () => {
-  const turn = { on: ['alice', 'me'], you: true, reason: 'Review requested' };
-  expect(turnText(turn, 'me')).toBe('Waiting on @alice, you · Review requested');
-  expect(turnLabel(turn, 'me')).toBe('you');
-  expect(turnLabel({ on: ['averyverylongname', 'b'], you: false, reason: '' }, 'me')).toBe('@averyverylo… +1');
-  expect(turnText({ on: [], you: false, reason: 'Checks running' }, 'me')).toBe('Checks running');
-  expect(turnLabel({ on: [], you: false, reason: 'Checks running' }, 'me')).toBe('');
+  const turns = [you(['tommy'], 'Fix failing checks'), you(['alice', 'me'], 'Review requested')];
+  expect(turnText(turns, 'me')).toBe('Waiting on @alice, you · Review requested\nWaiting on @tommy · Fix failing checks');
+  expect(turnLabel(turns, 'me')).toBe('you');
+  expect(turnLabel([you(['tommy'], 'Draft'), you(['alice'], 'Review requested')], 'me')).toBe('@tommy');
+  expect(turnLabel([you(['averyverylongname', 'b'], '')], 'me')).toBe('@averyverylo… +1');
+  expect(turnText([you([], 'Checks running')], 'me')).toBe('Checks running');
+  expect(turnLabel([you([], 'Checks running')], 'me')).toBe('');
+  expect(turnText([], 'me')).toBe('');
 });

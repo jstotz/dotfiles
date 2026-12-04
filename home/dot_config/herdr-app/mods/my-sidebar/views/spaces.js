@@ -24,7 +24,7 @@ import {
   writeTextFile,
 } from "herdr";
 import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
-import { prTurn, turnLabel, turnText } from "../git/turn.js";
+import { prTurns, turnLabel, turnText, yourTurn } from "../git/turn.js";
 import { github } from "../git/github.js";
 import { favicons } from "../git/favicons.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
@@ -1033,7 +1033,7 @@ export class Spaces {
 
   // The PR's state, and whose move it waits on, for its tooltips.
   prTip(pr, status) {
-    const turn = turnText(prTurn(pr, this.prObserver.viewer), this.prObserver.viewer);
+    const turn = turnText(prTurns(pr, this.prObserver.viewer), this.prObserver.viewer);
     return `${pr.repository}#${pr.number} · ${status.label}${turn ? `\n${turn}` : ""}\n${pr.title}`;
   }
 
@@ -1070,8 +1070,9 @@ export class Spaces {
     for (const pr of prs.slice(0, 1)) {
       const status = prAppearance(pr, t);
       // Whose move it is: "you" stands out, someone else's is dim. Compact rows get a dot when it's mine.
-      const turn = prTurn(pr, this.prObserver.viewer);
-      const who = turnLabel(turn, this.prObserver.viewer);
+      const turns = prTurns(pr, this.prObserver.viewer);
+      const who = turnLabel(turns, this.prObserver.viewer);
+      const mine = yourTurn(turns);
       badge.child(
         h_flex()
           .id(`space-pr-${w.id}-${pr.repository}-${pr.number}`)
@@ -1085,12 +1086,12 @@ export class Spaces {
             el.child(
               div()
                 .text_size(TEXT.caption)
-                .text_color(turn.you ? t.blocked : t.dim)
-                .when(turn.you, (d) => d.font_bold())
+                .text_color(mine ? t.blocked : t.dim)
+                .when(mine, (d) => d.font_bold())
                 .child(who),
             ),
           )
-          .when(compact && Boolean(turn?.you), (el) => el.child(div().size(5).rounded(3).bg(t.blocked))),
+          .when(compact && mine, (el) => el.child(div().size(5).rounded(3).bg(t.blocked))),
       );
     }
     if (!compact && prs.length > 1)
