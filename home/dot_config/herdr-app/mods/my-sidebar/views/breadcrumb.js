@@ -2,14 +2,16 @@
 // first. The space's place in the sidebar (machine, groups, the spaces it hangs
 // beneath) comes from the spaces list (spaces.js publishTrail); then the space
 // itself, its tab when the tab bar cuts its name short, and the focused pane when
-// it says more than the tab.
+// it says more than the tab. A click scrolls the sidebar to that crumb's row: the
+// space's, its group's heading or its machine's; a tab or pane, the space's.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, shared, theme, layout, window, settings } from "herdr";
+import { spaces, panes, shared, setShared, run, theme, layout, window, settings } from "herdr";
 import { tabLabel, tabLead, liveTitle } from "../shared.js";
 import { TEXT, Icon } from "./ui.js";
 import { findNode } from "./find-node.js";
-import { avatarTile } from "./spaces.js";
+import { avatarTile, REVEAL_KEY } from "./spaces.js";
+import { SHOW_TAB_KEY } from "./lists.js";
 import { textWidth } from "./fit.js";
 
 // How my-tabs draws a tab's name: past this width it's cut short.
@@ -63,7 +65,27 @@ export class Breadcrumb {
       : 14;
   }
 
-  crumb(c, last, t) {
+  // The sidebar's spaces list, shown and on the Spaces tab, scrolls to the crumb's row.
+  reveal(c, crumbs) {
+    const at = Date.now();
+    // The spaces from the top down to the crumb's row, which unfold to show it.
+    const spaceIds = (list) => list.filter((k) => k.kind === "space" || k.kind === "worktree").map((k) => k.id);
+    const before = crumbs.slice(0, crumbs.indexOf(c));
+    let key, path;
+    if (c.kind === "machine") [key, path] = [`machine:${c.id}`, []];
+    else if (c.kind === "group") [key, path] = [`group-of:${c.member}`, [...spaceIds(before), c.member]];
+    else if (c.kind === "space" || c.kind === "worktree") [key, path] = [`space:${c.id}`, [...spaceIds(before), c.id]];
+    else {
+      path = spaceIds(crumbs);
+      key = `space:${path.at(-1)}`;
+    }
+    const machine = crumbs.find((k) => k.kind === "machine")?.id ?? null;
+    if (findNode(layout(), "sidebar")?.hidden) run("layout.show", { id: "sidebar" });
+    setShared(SHOW_TAB_KEY, { tab: "spaces", at });
+    setShared(REVEAL_KEY, { at, key, machine, path });
+  }
+
+  crumb(c, i, last, t, crumbs) {
     const program = c.program;
     const lead =
       c.kind === "tab" || c.kind === "pane"
@@ -78,14 +100,21 @@ export class Breadcrumb {
             ? Icon(ICONS[c.kind], 12).flex_none().text_color(t.dim)
             : null;
     return h_flex()
-      .id(`crumb-${c.kind}-${c.id}`)
+      // By place: two groups on the trail can share a name.
+      .id(`crumb-${i}`)
       .min_w(0)
       .flex_shrink(last ? 0 : 1)
       .gap(5)
       .items_center()
       .text_color(last ? t.foreground : t.muted)
       .when(last, (el) => el.font_medium())
-      .tooltip(c.label)
+      .rounded(5)
+      .px(4)
+      .mx(-4)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click(() => this.reveal(c, crumbs))
+      .tooltip(`${c.label}\nClick to show in the sidebar`)
       .when(Boolean(lead), (el) => el.child(lead))
       .child(div().min_w(0).truncate().child(c.label))
       .when(c.status === "working", (el) =>
@@ -100,7 +129,7 @@ export class Breadcrumb {
     const items = [];
     crumbs.forEach((c, i) => {
       if (i) items.push(div().flex_none().text_color(t.dim).child("›"));
-      items.push(this.crumb(c, i === crumbs.length - 1, t));
+      items.push(this.crumb(c, i, i === crumbs.length - 1, t, crumbs));
     });
     return h_flex()
       .size_full()

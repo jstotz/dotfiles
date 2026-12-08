@@ -42,6 +42,10 @@ import { confirmArchive } from "./space-menu.js";
 import { textWidth, fitsBeside } from "./fit.js";
 
 const USUAL_BRANCHES = new Set(["main", "master"]);
+// The breadcrumb view asks here for a row to be scrolled into view:
+// { at, key, machine, path }, `key` naming the row as rowAt does and `path` the
+// spaces down to it, which unfold first (see revealAsked).
+export const REVEAL_KEY = "my-sidebar.reveal";
 
 // A name as a branch would spell it: lowercase, apostrophes dropped, and every other
 // run of punctuation or spaces a single hyphen.
@@ -169,6 +173,8 @@ export class Spaces {
     this.over = null;
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's row among the list's children, -1 when not drawn
+    this.rowAt = new Map(); // "space:<id>", "group-of:<member id>", "machine:<name>" -> list child
+    this.revealAsk = shared(REVEAL_KEY)?.at ?? 0;
     this.machines = [];
     this.folded = new Set();
     try {
@@ -487,7 +493,7 @@ export class Spaces {
           ...(linked ? {} : { icon: this.avatarIcon(w), color: (shared("space.colors") ?? {})[w.id] ?? null }),
         });
         const group = spaceGroups.groupOf(w.id);
-        if (group) trail.unshift({ kind: "group", label: group.name, id: group.name });
+        if (group) trail.unshift({ kind: "group", label: group.name, id: group.name, member: w.id });
       }
       if (active.machine) trail.unshift({ kind: "machine", label: active.machine, id: active.machine });
     }
@@ -714,9 +720,12 @@ export class Spaces {
     // Where the active space's row lands among what this returns: the list scrolls by its
     // direct children, so headers, group rows and the agents under a space count too.
     this.activeAt = -1;
+    this.rowAt = new Map();
     const out = [];
     const add = (r) => {
       if (!r.group && r.w.active) this.activeAt = out.length;
+      if (r.group) for (const k of r.group.rows) this.rowAt.set(`group-of:${k.w.id}`, out.length);
+      else this.rowAt.set(`space:${r.w.id}`, out.length);
       out.push(...draw(r));
     };
     if (!remote.length) {
@@ -725,6 +734,7 @@ export class Spaces {
       return out;
     }
     for (const m of [null, ...remote]) {
+      this.rowAt.set(`machine:${m ?? ""}`, out.length);
       out.push(this.machineHeader(m, t, collapsed));
       if (this.folded.has(m)) continue;
       const mine = rows.filter((r) => ((r.group ? r.machine : r.w.machine) ?? null) === m);
@@ -1560,9 +1570,37 @@ export class Spaces {
       .child(this.newSpaceButton());
   }
 
+  // Before drawing, a row the breadcrumb asked for: its machine, the spaces above it
+  // rolled up in the lists view, and the groups holding it or them unfold, so it's drawn.
+  revealAsked() {
+    const ask = shared(REVEAL_KEY);
+    if (!(ask?.at > this.revealAsk)) return null;
+    this.revealAsk = ask.at;
+    const path = Array.isArray(ask.path) ? ask.path : [];
+    if (ask.machine && this.folded.delete(ask.machine))
+      localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
+    const sp = spaces();
+    for (const id of path.slice(0, -1)) {
+      const w = sp.find((s) => s.id === id);
+      if (w) this.unroll?.(w);
+    }
+    // A folded group hides the groups inside it: unfold until none on the way is folded.
+    const wanted = new Set(path);
+    for (let pass = 0; pass < 8; pass++) {
+      const folded = this.ordered().filter((r) => r.group?.folded && r.group.rows.some((k) => wanted.has(k.w.id)));
+      if (!folded.length) break;
+      for (const r of folded) this.groupFolds[r.group.id] = false;
+    }
+    localStorage.setItem("groups.folds", JSON.stringify(this.groupFolds));
+    return ask;
+  }
+
   body(t, collapsed) {
+    const ask = collapsed ? null : this.revealAsked();
     const above = this.above?.() ?? [];
     const list = this.grouped(t, collapsed);
+    const asked = ask && this.rowAt.get(ask.key);
+    if (asked !== undefined && asked !== null) this.scroll.scroll_to_item(above.length + asked);
     // Bring the active space into view when it, or its place in the list, changes; a
     // row already in view stays put (from Herdr 0.1.16's spaces mod).
     const at = this.activeAt >= 0 ? above.length + this.activeAt : -1;
