@@ -83,6 +83,31 @@ const AVATAR_COLORS = {
   ansi1: "#d9649a",
 };
 
+// A space's tile: its icon when it has one, else its first letter on its color, which
+// also stands in while the image loads. Also drawn by the breadcrumb view.
+export function avatarTile(name, color, icon, t, size = 18) {
+  const c = color ?? "ansi6";
+  const fill = c.startsWith("#") ? c : (AVATAR_COLORS[c] ?? t[c]);
+  const letter = (el) =>
+    el
+      .rounded((size * 5) / 18)
+      .bg(fill)
+      .items_center()
+      .justify_center()
+      .text_size(TEXT.avatar * (size / 18))
+      .font_bold()
+      .text_color("#ffffff")
+      .child([...name][0]?.toUpperCase() ?? "?");
+  if (!icon) return letter(h_flex().size(size).flex_none());
+  return Avatar.new()
+    .size(size)
+    .flex_none()
+    .rounded((size * 4) / 18)
+    .overflow_hidden()
+    .image(AvatarImage.new(icon).size_full())
+    .fallback(letter(AvatarFallback.new().flex().size_full()));
+}
+
 // A space speaks up only when something in it needs you.
 function glyph(status) {
   return status === "blocked" || status === "done" ? "●" : "·";
@@ -184,6 +209,7 @@ export class Spaces {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const ps = panes();
     this.publishParents(sp, ps);
+    this.publishTrail(sp, ps);
     const places = sp.map((s) => {
       const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
       const folder = spaceFolder(s, ps);
@@ -431,6 +457,44 @@ export class Spaces {
     if (text === this.parentsText) return;
     this.parentsText = text;
     setShared("my-sidebar.space-parents", parents);
+  }
+
+  // The active space's place in the list, outermost first, for the breadcrumb view:
+  // its machine when that isn't this computer, then each space it hangs beneath (a
+  // parent it's nested under, else its main checkout's) with the named group between.
+  publishTrail(sp, ps) {
+    const active = sp.find((s) => s.active);
+    const trail = [];
+    if (active) {
+      const open = new Set(sp.map((s) => s.id));
+      const git = (w) => this.git[checkoutKey(w, ps)] ?? null;
+      const above = (w) => {
+        const parent = spaceGroups.parentOf(w.id);
+        if (parent && open.has(parent) && !within(spaceGroups.parents, parent, w.id)) return sp.find((s) => s.id === parent);
+        const g = git(w);
+        if (!g?.linked) return null;
+        return sp.find((s) => s.id !== w.id && !git(s)?.linked && git(s)?.repo === g.repo) ?? null;
+      };
+      const seen = new Set();
+      for (let w = active; w && !seen.has(w.id); w = above(w)) {
+        seen.add(w.id);
+        const linked = Boolean(git(w)?.linked);
+        trail.unshift({
+          kind: linked ? "worktree" : "space",
+          label: w.name,
+          id: w.id,
+          // As its sidebar row draws it: a worktree the branch icon, a space its tile.
+          ...(linked ? {} : { icon: this.avatarIcon(w), color: (shared("space.colors") ?? {})[w.id] ?? null }),
+        });
+        const group = spaceGroups.groupOf(w.id);
+        if (group) trail.unshift({ kind: "group", label: group.name, id: group.name });
+      }
+      if (active.machine) trail.unshift({ kind: "machine", label: active.machine, id: active.machine });
+    }
+    const text = JSON.stringify(trail);
+    if (text === this.trailText) return;
+    this.trailText = text;
+    setShared("my-sidebar.active-trail", trail);
   }
 
   // This mod's own space menu: Herdr's items plus groups and pins.
@@ -1146,6 +1210,8 @@ export class Spaces {
       .rounded(6)
       .when(lit, (el) => el.bg(t.selected))
       .when(!lit, (el) => el.hover((s) => s.bg(t.hover)))
+      // The active space keeps a bar at its left even when an agent beneath has the fill.
+      .when(w.active, (el) => el.child(this.activeBar(t)))
       .when(this.pressed === i && this.over !== i, (el) => el.opacity(0.5))
       .when(isArchiving(w.id), (el) => el.opacity(0.4))
       .on_mouse_down("right", () => this.menu(w))
@@ -1184,6 +1250,10 @@ export class Spaces {
       .min_w(0)
       .children(rails.map((k) => Rail(k, 13)))
       .child(dragged.flex_1().min_w(0));
+  }
+
+  activeBar(t) {
+    return div().absolute().left(0).top(5).bottom(5).w(3).rounded(2).bg(t.accent);
   }
 
   // Where the dragged space would land.
@@ -1389,29 +1459,11 @@ export class Spaces {
   // branch when it has one (git/favicons.js), else its
   // first letter on the space's color, which also stands in while the image loads.
   avatar(w, t) {
-    const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (AVATAR_COLORS[color] ?? t[color]);
-    const letter = (el) =>
-      el
-        .rounded(5)
-        .bg(fill)
-        .items_center()
-        .justify_center()
-        .text_size(TEXT.avatar)
-        .font_bold()
-        .text_color("#ffffff")
-        .child([...w.name][0]?.toUpperCase() ?? "?");
-    const icon = this.isHomeSpace(w)
-      ? HOME_AVATAR
-      : favicons.path(this.git[checkoutKey(w, this.panes())]?.repo);
-    if (!icon) return letter(h_flex().size(18).flex_none());
-    return Avatar.new()
-      .size(18)
-      .flex_none()
-      .rounded(4)
-      .overflow_hidden()
-      .image(AvatarImage.new(icon).size_full())
-      .fallback(letter(AvatarFallback.new().flex().size_full()));
+    return avatarTile(w.name, (shared("space.colors") ?? {})[w.id], this.avatarIcon(w), t);
+  }
+
+  avatarIcon(w) {
+    return this.isHomeSpace(w) ? HOME_AVATAR : favicons.path(this.git[checkoutKey(w, this.panes())]?.repo);
   }
 
   // A local space in my home folder: where scratch spaces gather.

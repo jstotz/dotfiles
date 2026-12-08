@@ -68,6 +68,20 @@
       "type": "column",
       "children": [
         {
+          "id": "breadcrumb",
+          "type": "block",
+          "content": {
+            "mod": "my-sidebar",
+            "props": {
+              "view": "breadcrumb"
+            }
+          },
+          "size": {
+            "px": 34
+          },
+          "window_drag": true
+        },
+        {
           "id": "tabs-row",
           "type": "row",
           "size": {

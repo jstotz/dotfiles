@@ -15,6 +15,7 @@ import { ArchiveConfirm } from "./views/archive-confirm.js";
 import { ArchiveReady } from "./views/archive-ready.js";
 import { WorktreeNew } from "./views/worktree-new.js";
 import { IssueLink } from "./views/issue-link.js";
+import { Breadcrumb } from "./views/breadcrumb.js";
 
 const PARTS = {
   lists: Lists,
@@ -30,6 +31,7 @@ const PARTS = {
   "archive-ready": ArchiveReady,
   "worktree-new": WorktreeNew,
   "issue-link": IssueLink,
+  breadcrumb: Breadcrumb,
 };
 
 export default class BetterSidebar extends View {
