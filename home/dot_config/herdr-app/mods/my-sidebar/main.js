@@ -17,6 +17,7 @@ import { WorktreeNew } from "./views/worktree-new.js";
 import { IssueLink } from "./views/issue-link.js";
 import { TaskStart } from "./views/task-start.js";
 import { Breadcrumb } from "./views/breadcrumb.js";
+import { Status } from "./views/status.js";
 
 const PARTS = {
   lists: Lists,
@@ -35,6 +36,7 @@ const PARTS = {
   "issue-link": IssueLink,
   "task-start": TaskStart,
   breadcrumb: Breadcrumb,
+  status: Status,
 };
 
 export default class BetterSidebar extends View {
