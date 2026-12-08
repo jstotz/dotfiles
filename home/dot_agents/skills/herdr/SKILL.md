@@ -1,6 +1,6 @@
 ---
 name: herdr
-description: Control Herdr when the user asks to use it or manage work inside it — spaces or workspaces, tabs, panes, terminals, agents, layouts, or mods — in the Herdr desktop app (herdr-core).
+description: Control Herdr when the user asks to use it or manage work inside it — spaces or workspaces, tabs, panes, terminals, agents, layouts, or mods — in the Herdr desktop app (herdr-core). Also load it before running terminal-browser in Herdr (HC_TERMINAL_ID is set): its --split, ls and action fail there without a workaround.
 ---
 
 # Herdr
@@ -48,6 +48,25 @@ terminals. Load its guides from the installed binaries and follow them:
   list`): an issue number in the branch name (`jstotz-758-...`) or the issue in
   the space's PR is a match; one that only looks related by title isn't. Link
   the clear matches, and ask the user about the rest.
+- terminal-browser doesn't detect the desktop app yet
+  (zenbu-labs/terminal-browser#291): it sees `TERM_PROGRAM=ghostty`, so
+  `open --split`, `ls` and `action` fail with "could not find this pane in
+  Ghostty". To show a page beside you, split your own pane by its pane ID
+  (`p…`, not `$HC_TERMINAL_ID`) with the browser as the new pane's command:
+
+  ```sh
+  PANE=$(herdr-app ls | jq -r --arg t "$HC_TERMINAL_ID" '.. | objects | select(.terminal? == $t) | .pane')
+  herdr-app do pane.split "{\"direction\":\"right\",\"pane\":\"$PANE\",\"argv\":[\"$HOME/.local/bin/terminal-browser\",\"open\",\"<absolute path or url>\"]}"
+  ```
+
+  Don't use `terminal.open --place right`: it splits the user's focused pane,
+  maybe in another space, and the browser there failed to show graphics. To
+  drive the browser, blank `TERM_PROGRAM` and name it: find its key with
+  `TERM_PROGRAM= terminal-browser ls --all` (match the url you opened; stale
+  browsers show "no pane"), then run `TERM_PROGRAM= terminal-browser action
+  --browser <key> -- snapshot -i` (or eval, click, fill, open), and `action
+  --browser <key> done` when finished. `herdr-app do pane.close` with the pane
+  ID `pane.split` returned closes it. Drop this once #291 ships a Herdr host.
 
 Load each guide once per session and reuse it. Read it again only if it is no
 longer in context or Herdr has been upgraded. Reading this entrypoint
