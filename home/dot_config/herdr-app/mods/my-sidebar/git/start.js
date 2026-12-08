@@ -9,6 +9,8 @@
 //   made       the space is up: `space` and `name`
 //   exists     it had a space already: `space` and `name`
 //   failed     `error` says why (no checkout of its repository, GitHub, wt…)
+// `start --instructions` sends `start-task:<id>+<instructions, URI-encoded>:<link>`; they go
+// with the space's job like Start with instructions… (git/work-spaces.js).
 import { exec, shared, setShared, spaces, appHome, readTextFile, writeTextFile, checking } from "herdr";
 import { parseTaskRef, taskQuery, readTask } from "./tasks.js";
 import { checkoutFor } from "./reviews.js";
@@ -26,8 +28,21 @@ export function fileStartRequest(command) {
   const rest = command.slice("start-task:".length);
   const at = rest.indexOf(":");
   if (at <= 0) return;
+  const [id, encoded] = rest.slice(0, at).split("+");
+  const instructions = encoded ? decodeInstructions(encoded) : "";
   const fresh = Object.entries(shared(START_REQUESTS_KEY) ?? {}).filter(([, r]) => Date.now() - r.at < KEEP_MS);
-  setShared(START_REQUESTS_KEY, { ...Object.fromEntries(fresh), [rest.slice(0, at)]: { link: rest.slice(at + 1), at: Date.now() } });
+  setShared(START_REQUESTS_KEY, {
+    ...Object.fromEntries(fresh),
+    [id]: { link: rest.slice(at + 1), at: Date.now(), ...(instructions ? { instructions } : {}) },
+  });
+}
+
+function decodeInstructions(encoded) {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return "";
+  }
 }
 
 const results = () => shared(RESULTS_KEY) ?? {};
@@ -85,7 +100,7 @@ export function runStartRequests({ spaceOf, checkouts, listed }, cx) {
             error: `No open space has ${task.repository} checked out to make the worktree from.`,
           });
         jobErrors.delete(task.id);
-        requestSpaces([{ ...task, checkout }]);
+        requestSpaces([{ ...task, checkout }], request.instructions);
         settle(id, { ...base, state: "queued" });
       } catch (e) {
         settle(id, { state: "failed", link: request.link, error: String(e.message ?? e) });

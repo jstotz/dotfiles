@@ -10,6 +10,9 @@
 //   issue   `wt switch --create <login-N-slug>` from the default branch (or the branch,
 //           when it's there already), the issue linked to it (branch.<b>.herdr-issue,
 //           git/issues.js), a space in "In Design", Claude with issue-prompt.md
+//
+// A job may carry `instructions` (Start with instructions…, or `start --instructions`):
+// my words for this one task, added under the prompt.
 import { exec, shared, setShared, spaces, run, notify, readTextFile, appHome } from "herdr";
 import { spaceGroups } from "./groups.js";
 import { spaceName, fillPrompt } from "./reviews.js";
@@ -27,10 +30,21 @@ const KINDS = {
 export const spaceJobs = () => shared(JOBS) ?? {};
 
 /** Queue spaces for these tasks (each with its kind and checkout), in one write. */
-export function requestSpaces(list) {
+export function requestSpaces(list, instructions = "") {
   const jobs = { ...spaceJobs() };
-  for (const item of list) if (item.checkout && !jobs[item.id]) jobs[item.id] = { kind: item.kind, item, state: "queued" };
+  const words = instructions.trim();
+  for (const item of list)
+    if (item.checkout && !jobs[item.id])
+      jobs[item.id] = { kind: item.kind, item, state: "queued", ...(words ? { instructions: words } : {}) };
   setShared(JOBS, jobs);
+}
+
+/** The filled prompt, with my instructions for this task under it. */
+export function withInstructions(prompt, instructions) {
+  const words = (instructions ?? "").trim();
+  return words
+    ? `${prompt}\n\n## My instructions for this task\n\nWhere these differ from the above, follow these.\n\n${words}`
+    : prompt;
 }
 
 function update(id, job) {
@@ -51,7 +65,7 @@ async function worktree(kind, item, folder, on) {
   return made;
 }
 
-async function make(kind, item, cx) {
+async function make(kind, item, instructions, cx) {
   const how = KINDS[kind];
   const { folder, machine } = item.checkout;
   const on = machine ?? undefined;
@@ -68,7 +82,7 @@ async function make(kind, item, cx) {
     folder: made.path,
     tab: how.tab,
     argv: ["claude"],
-    task: fillPrompt(template, { ...item, branch }),
+    task: withInstructions(fillPrompt(template, { ...item, branch }), instructions),
     focus: false,
     ...(machine ? { machine } : {}),
   });
@@ -107,7 +121,7 @@ export function runSpaceJobs(tracked, cx) {
   update(id, { ...job, state: "running" });
   cx.spawn(async (cx) => {
     try {
-      await make(job.kind, job.item, cx);
+      await make(job.kind, job.item, job.instructions, cx);
       jobErrors.delete(id);
       update(id, { ...job, state: "made", at: Date.now() });
     } catch (e) {

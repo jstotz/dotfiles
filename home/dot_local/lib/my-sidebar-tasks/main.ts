@@ -17,8 +17,10 @@ const USAGE = `usage: my-sidebar-tasks <command>
 
   list [--json]               my tasks: PRs asking for my review, issues assigned
                               to me and PRs I reviewed, each with its space if any
-  start [--no-wait] <link>... make a space for each PR or issue, as the Tasks
-                              tab's Start does
+  start [--no-wait] [--instructions <text>] <link>...
+                              make a space for each PR or issue, as the Tasks
+                              tab's Start does; --instructions adds my words
+                              under the prompt, as Start with instructions… does
 
 A link is a GitHub PR or issue URL, or owner/repo#N; it needn't be in the list.
 A PR gets a worktree of its branch and Claude mapping it for your review; an
@@ -91,10 +93,11 @@ function readJSON<T>(file: string): T | null {
   }
 }
 
-async function start(links: string[], wait: boolean) {
+async function start(links: string[], wait: boolean, instructions: string) {
+  const encoded = instructions.trim() ? `+${encodeURIComponent(instructions.trim())}` : '';
   const ids = links.map((link) => {
     const id = randomUUID().slice(0, 8);
-    const sent = spawnSync('herdr-app', ['do', `my-sidebar.start-task:${id}:${link}`], { encoding: 'utf8' });
+    const sent = spawnSync('herdr-app', ['do', `my-sidebar.start-task:${id}${encoded}:${link}`], { encoding: 'utf8' });
     if (sent.status !== 0) {
       console.error(`my-sidebar-tasks: herdr-app didn't take ${link}: ${(sent.stderr || sent.stdout).trim()}`);
       process.exit(1);
@@ -144,12 +147,14 @@ if (import.meta.main) {
     console.log(rest.includes('--json') ? JSON.stringify(file, null, 2) : format(file));
   } else if (command === 'start') {
     const wait = !rest.includes('--no-wait');
-    const links = rest.filter((a) => a !== '--no-wait');
-    if (!links.length) {
+    const at = rest.indexOf('--instructions');
+    const instructions = at >= 0 ? (rest[at + 1] ?? '') : '';
+    const links = rest.filter((a, i) => a !== '--no-wait' && (at < 0 || (i !== at && i !== at + 1)));
+    if (!links.length || (at >= 0 && !instructions.trim())) {
       console.error(USAGE);
       process.exit(2);
     }
-    await start(links, wait);
+    await start(links, wait, instructions);
   } else {
     console.error(USAGE);
     process.exit(2);

@@ -1,6 +1,6 @@
 // Right-click menus, opened as popups: a space's (Herdr's own items plus moving it
 // between groups, pinning it and linking issues to its branch), a group heading's (rename, reorder, delete)
-// and a tab's under its space (rename, close).
+// a tab's under its space (rename, close), and a task's Start menu (tasks.js).
 // ↑/↓ move, Enter runs, Esc closes.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -9,6 +9,7 @@ import { spaceGroups, DEFAULT_GROUP } from "../git/groups.js";
 import { spaceFolder } from "../git/checkouts.js";
 import { isArchiving } from "../git/archive.js";
 import { TEXT, Icon } from "./ui.js";
+import { startWithInstructions } from "./task-start.js";
 
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
 async function checkout(folder, on) {
@@ -88,6 +89,7 @@ export class SpaceMenu {
   items() {
     const p = props() ?? {};
     if (p.view === "tab-menu") return this.tabItems(p.tab, p.space);
+    if (p.view === "task-menu") return [["Start with instructions…", "square-pen", () => startWithInstructions(p.item)]];
     return p.view === "group-menu" ? this.groupItems(p.group) : this.spaceItems(p.space);
   }
 
