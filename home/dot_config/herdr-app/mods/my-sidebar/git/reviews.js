@@ -5,18 +5,19 @@
 // spaces track (pr-status.js) and publishes them with my assigned issues
 // (issues.js) under TASKS_KEY, which the Tasks tab (views/tasks.js) draws.
 // Reviews come in two sections:
-//   requested  open PRs that ask me, by name, for a review (drafts wait)
+//   requested  open PRs that ask me, by name, for a review, drafts included: an
+//              early ask is still mine to see, and the row says it's a draft
 //   reviewed   open PRs I've reviewed that no longer ask me: GitHub drops a request
 //              once I review, and their spaces should stay a click away until they close
 
 export const TASKS_KEY = "my-sidebar.tasks";
 
 const OPEN = "is:open is:pr archived:false";
-export const REQUESTED_SEARCH = `${OPEN} draft:false user-review-requested:@me`;
+export const REQUESTED_SEARCH = `${OPEN} user-review-requested:@me`;
 export const REVIEWED_SEARCH = `${OPEN} reviewed-by:@me -author:@me`;
 
 const FIELDS = `nodes { ... on PullRequest {
-      number title url headRefName updatedAt
+      number title url headRefName updatedAt isDraft
       author { login }
       repository { nameWithOwner }
       latestReviews(first: 20) { nodes { author { login } state } }
@@ -51,6 +52,7 @@ export function readReviewNode(n, section, me) {
     author: n.author?.login ?? "",
     branch: n.headRefName ?? "",
     updatedAt: n.updatedAt ?? "",
+    draft: Boolean(n.isDraft),
     review: mine?.state ?? null, // my latest review: APPROVED, CHANGES_REQUESTED, COMMENTED…
   };
 }

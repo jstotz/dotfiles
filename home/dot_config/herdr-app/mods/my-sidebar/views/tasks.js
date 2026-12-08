@@ -3,11 +3,12 @@
 // me, no space yet), In Progress (any with a space: the row or Open goes there) and
 // Reviewed (reviewed, no longer asking, no space). Start makes a space: for a PR, a
 // worktree of it and Claude with review-prompt.md; for an issue, a new branch and
-// Claude with issue-prompt.md (git/work-spaces.js). A task whose repository no open
+// Claude with issue-prompt.md (git/work-spaces.js); its chevron offers the same with
+// my instructions added (task-start.js). A task whose repository no open
 // space has checked out says so instead. The sidebar publishes the list; this draws it.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { shared, run, exec, spaces } from "herdr";
+import { shared, run, exec, spaces, openOverlay } from "herdr";
 import { TASKS_KEY, toDo } from "../git/reviews.js";
 import { requestSpaces } from "../git/work-spaces.js";
 import { TEXT, SIZE, Icon, IconButton, GroupHeader } from "./ui.js";
@@ -111,12 +112,56 @@ export class Tasks {
       r.kind === "issue"
         ? `New branch ${r.branch}, and Claude to plan it with you`
         : "A worktree of the PR, and Claude to map it for your review";
-    return pill(`task-start-${r.id}`, "Start", r.kind === "review" && r.section === "requested", tip, () =>
-      requestSpaces([r]),
-    );
+    return this.startButton(r, t, tip);
   }
 
-  // The line under the title: repo#N (opens GitHub), then the PR's author and my verdict,
+  // Start, split: the label starts as is; the chevron opens the menu with Start with
+  // instructions… (space-menu.js, task-start.js).
+  startButton(r, t, tip) {
+    const primary = r.kind === "review" && r.section === "requested";
+    const half = (id) =>
+      div()
+        .id(id)
+        .h_full()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .when(primary, (el) => el.hover((s) => s.bg(t.chrome).opacity(0.85)))
+        .when(!primary, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)));
+    return h_flex()
+      .flex_none()
+      .h(20)
+      .items_center()
+      .rounded(5)
+      .overflow_hidden()
+      .text_size(TEXT.caption)
+      .font_medium()
+      .when(primary, (el) => el.bg(t.accent).text_color(t.chrome))
+      .when(!primary, (el) => el.border_1().border_color(t.border).text_color(t.muted))
+      .child(
+        half(`task-start-${r.id}`)
+          .px(8)
+          .when(Boolean(tip), (el) => el.tooltip(tip))
+          .on_mouse_up("left", (_e, cx) => {
+            cx.stop_propagation();
+            requestSpaces([r]);
+          })
+          .child("Start"),
+      )
+      .child(div().w(1).h_full().bg(primary ? t.chrome : t.border).opacity(primary ? 0.35 : 1))
+      .child(
+        half(`task-start-menu-${r.id}`)
+          .px(3)
+          .tooltip("More ways to start")
+          .on_mouse_up("left", (_e, cx) => {
+            cx.stop_propagation();
+            openOverlay({ mod: "my-sidebar", kind: "popup", width: 230, height: 60, props: { view: "task-menu", item: r } });
+          })
+          .child(Icon("chevron-down", 11)),
+      );
+  }
+
+  // The line under the title: repo#N (opens GitHub), then Draft if it is one, the PR's author and my verdict,
   // or the issue's labels and the open PRs that would close it.
   details(r, t) {
     const repo = r.repository.split("/").pop();
@@ -142,6 +187,7 @@ export class Tasks {
           })
           .child(`${repo}#${r.number}`),
       )
+      .when(Boolean(r.draft), (el) => el.child(div().flex_none().text_color(t.muted).child("Draft")))
       .children(extra.filter(Boolean).map((text) => div().min_w(0).truncate().child(text)))
       .when(Boolean(verdict), (el) =>
         el.child(

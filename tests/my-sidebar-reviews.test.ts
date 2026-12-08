@@ -4,6 +4,7 @@ import {
   checkoutFor,
   fillPrompt,
   readReviewResponse,
+  REQUESTED_SEARCH,
   spaceName,
   toDo,
 } from '../home/dot_config/herdr-app/mods/my-sidebar/git/reviews.js';
@@ -37,6 +38,15 @@ test('reads requested PRs, then reviewed ones, each newest first', () => {
   ]);
   expect(list[0]).toMatchObject({ id: 'acme/app#2', kind: 'review', repository: 'Acme/App', branch: 'branch-2', author: 'someone', review: null });
   expect(list[3].review).toBe('APPROVED');
+});
+
+test('draft PRs that ask for my review are requested, marked as drafts', () => {
+  expect(REQUESTED_SEARCH).not.toContain('draft:');
+  const list = readReviewResponse(answer([{ ...node(1, 'b'), isDraft: true }, node(2, 'a')]));
+  expect(list.map((r) => [r.section, r.number, r.draft])).toEqual([
+    ['requested', 1, true],
+    ['requested', 2, false],
+  ]);
 });
 
 test('a PR asked again after my review is requested, not reviewed', () => {

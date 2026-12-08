@@ -25,7 +25,7 @@ export function taskQuery({ repository, number }) {
     issueOrPullRequest(number: ${number}) {
       __typename
       ... on PullRequest {
-        number title url headRefName updatedAt state
+        number title url headRefName updatedAt state isDraft
         author { login }
         repository { nameWithOwner }
         latestReviews(first: 20) { nodes { author { login } state } }
