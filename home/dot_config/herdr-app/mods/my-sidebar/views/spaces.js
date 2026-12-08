@@ -46,6 +46,8 @@ const USUAL_BRANCHES = new Set(["main", "master"]);
 // { at, key, machine, path }, `key` naming the row as rowAt does and `path` the
 // spaces down to it, which unfold first (see revealAsked).
 export const REVEAL_KEY = "my-sidebar.reveal";
+// Each space's breadcrumb trail, by space ID (publishTrails).
+export const TRAILS_KEY = "my-sidebar.trails";
 
 // A name as a branch would spell it: lowercase, apostrophes dropped, and every other
 // run of punctuation or spaces a single hyphen.
@@ -215,7 +217,7 @@ export class Spaces {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const ps = panes();
     this.publishParents(sp, ps);
-    this.publishTrail(sp, ps);
+    this.publishTrails(sp, ps);
     const places = sp.map((s) => {
       const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
       const folder = spaceFolder(s, ps);
@@ -465,24 +467,26 @@ export class Spaces {
     setShared("my-sidebar.space-parents", parents);
   }
 
-  // The active space's place in the list, outermost first, for the breadcrumb view:
-  // its machine when that isn't this computer, then each space it hangs beneath (a
-  // parent it's nested under, else its main checkout's) with the named group between.
-  publishTrail(sp, ps) {
-    const active = sp.find((s) => s.active);
-    const trail = [];
-    if (active) {
-      const open = new Set(sp.map((s) => s.id));
-      const git = (w) => this.git[checkoutKey(w, ps)] ?? null;
-      const above = (w) => {
-        const parent = spaceGroups.parentOf(w.id);
-        if (parent && open.has(parent) && !within(spaceGroups.parents, parent, w.id)) return sp.find((s) => s.id === parent);
-        const g = git(w);
-        if (!g?.linked) return null;
-        return sp.find((s) => s.id !== w.id && !git(s)?.linked && git(s)?.repo === g.repo) ?? null;
-      };
+  // Every space's place in the list, outermost first, for the breadcrumb view: its
+  // machine when that isn't this computer, then each space it hangs beneath (a parent
+  // it's nested under, else its main checkout's) with the named group between. All of
+  // them, so a space just switched to has its trail at once.
+  publishTrails(sp, ps) {
+    const open = new Set(sp.map((s) => s.id));
+    const colors = shared("space.colors") ?? {};
+    const git = (w) => this.git[checkoutKey(w, ps)] ?? null;
+    const above = (w) => {
+      const parent = spaceGroups.parentOf(w.id);
+      if (parent && open.has(parent) && !within(spaceGroups.parents, parent, w.id)) return sp.find((s) => s.id === parent);
+      const g = git(w);
+      if (!g?.linked) return null;
+      return sp.find((s) => s.id !== w.id && !git(s)?.linked && git(s)?.repo === g.repo) ?? null;
+    };
+    const trails = {};
+    for (const space of sp) {
+      const trail = [];
       const seen = new Set();
-      for (let w = active; w && !seen.has(w.id); w = above(w)) {
+      for (let w = space; w && !seen.has(w.id); w = above(w)) {
         seen.add(w.id);
         const linked = Boolean(git(w)?.linked);
         trail.unshift({
@@ -490,17 +494,18 @@ export class Spaces {
           label: w.name,
           id: w.id,
           // As its sidebar row draws it: a worktree the branch icon, a space its tile.
-          ...(linked ? {} : { icon: this.avatarIcon(w), color: (shared("space.colors") ?? {})[w.id] ?? null }),
+          ...(linked ? {} : { icon: this.avatarIcon(w), color: colors[w.id] ?? null }),
         });
         const group = spaceGroups.groupOf(w.id);
         if (group) trail.unshift({ kind: "group", label: group.name, id: group.name, member: w.id });
       }
-      if (active.machine) trail.unshift({ kind: "machine", label: active.machine, id: active.machine });
+      if (space.machine) trail.unshift({ kind: "machine", label: space.machine, id: space.machine });
+      trails[space.id] = trail;
     }
-    const text = JSON.stringify(trail);
-    if (text === this.trailText) return;
-    this.trailText = text;
-    setShared("my-sidebar.active-trail", trail);
+    const text = JSON.stringify(trails);
+    if (text === this.trailsText) return;
+    this.trailsText = text;
+    setShared(TRAILS_KEY, trails);
   }
 
   // This mod's own space menu: Herdr's items plus groups and pins.

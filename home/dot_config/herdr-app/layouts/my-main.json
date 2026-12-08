@@ -79,6 +79,7 @@
           "size": {
             "px": 34
           },
+          "background": "chrome",
           "window_drag": true
         },
         {

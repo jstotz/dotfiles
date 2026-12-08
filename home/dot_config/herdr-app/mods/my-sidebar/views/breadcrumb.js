@@ -1,6 +1,6 @@
 // The breadcrumb row above the tab bar: where the selected terminal is, outermost
 // first. The space's place in the sidebar (machine, groups, the spaces it hangs
-// beneath) comes from the spaces list (spaces.js publishTrail); then the space
+// beneath) comes from the spaces list (spaces.js publishTrails); then the space
 // itself, its tab when the tab bar cuts its name short, and the focused pane when
 // it says more than the tab. A click scrolls the sidebar to that crumb's row: the
 // space's, its group's heading or its machine's; a tab or pane, the space's.
@@ -10,7 +10,7 @@ import { spaces, panes, shared, setShared, run, theme, layout, window, settings 
 import { tabLabel, tabLead, liveTitle } from "../shared.js";
 import { TEXT, Icon } from "./ui.js";
 import { findNode } from "./find-node.js";
-import { avatarTile, REVEAL_KEY } from "./spaces.js";
+import { avatarTile, REVEAL_KEY, TRAILS_KEY } from "./spaces.js";
 import { SHOW_TAB_KEY } from "./lists.js";
 import { textWidth } from "./fit.js";
 
@@ -23,10 +23,10 @@ const ICONS = { machine: "server", group: "layers", worktree: "branch" };
 export class Breadcrumb {
   init() {}
 
-  // The space's crumbs: the published trail when it ends at this space, else its name.
+  // The space's crumbs: its published trail, else (a space too new to have one) its name.
   spaceCrumbs(space) {
-    const trail = shared("my-sidebar.active-trail");
-    if (Array.isArray(trail) && trail.at(-1)?.id === space.id) return trail;
+    const trail = shared(TRAILS_KEY)?.[space.id];
+    if (Array.isArray(trail) && trail.length) return trail;
     return [{ kind: "space", label: space.name, id: space.id }];
   }
 
