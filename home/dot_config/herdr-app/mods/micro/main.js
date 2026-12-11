@@ -7,10 +7,12 @@
 // space you came from for Micro to read as "here".
 //
 // The layout holds one empty floating copy of this mod to receive those
-// commands (a hidden block's mod never runs).
+// commands (a hidden block's mod never runs). It also watches Micro's status,
+// to get your attention when a reply lands after you've left (attention.js).
 import { View, div } from "gpui-kit";
 import { nextCommand } from "herdr";
 import { toggle, show, hide } from "./micro.js";
+import { watch } from "./attention.js";
 
 export default class Micro extends View {
   init(_given, cx) {
@@ -24,6 +26,7 @@ export default class Micro extends View {
   }
 
   render() {
+    watch();
     return div();
   }
 }

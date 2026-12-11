@@ -4,10 +4,11 @@
 // opens Better Config, and shows only when that mod is installed. At the right,
 // how many spaces are ready to archive (a click lists them: archive-ready.js), and
 // Micro (the micro mod's agent, which lives outside every space) and its status;
-// a click summons it.
+// a click summons it. While a reply of Micro's is unread (the micro mod's
+// attention.js) it reads "Micro replied", "Micro asks" or "Micro needs you".
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, updates, readTextFile, appHome, terminals, openOverlay } from "herdr";
+import { theme, run, updates, readTextFile, appHome, terminals, openOverlay, shared } from "herdr";
 import { Icon, SIZE } from "./ui.js";
 import { readyList, openArchiveReady } from "./archive-ready.js";
 
@@ -59,6 +60,9 @@ export class Footer {
             .when(status === "blocked" || status === "done", (el) => el.bg(status === "blocked" ? t.blocked : t.done))
             .when(status === "idle" || status === "off", (el) => el.border_1().border_color(status === "off" ? t.dim : t.muted));
     const words = { working: "working", blocked: "needs you", done: "done", idle: "idle", off: "not running" };
+    const unread = shared("micro.unread");
+    const label = unread ? { answer: "Micro replied", question: "Micro asks", blocked: "Micro needs you" }[unread.kind] : "Micro";
+    const tint = unread && (unread.kind === "answer" ? t.done : t.blocked);
     return h_flex()
       .id("micro")
       .h(SIZE.icon)
@@ -68,12 +72,13 @@ export class Footer {
       .items_center()
       .rounded(6)
       .text_size(12)
-      .text_color(status === "blocked" ? t.foreground : t.muted)
+      .text_color(status === "blocked" || unread ? t.foreground : t.muted)
+      .when(!!unread, (el) => el.bg(tint + "26"))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(`Micro: ${words[status] ?? status} (cmd-k)`)
+      .tooltip(unread ? `${label}: ${unread.headline} (cmd-k)` : `Micro: ${words[status] ?? status} (cmd-k)`)
       .on_click(() => run("micro.show"))
-      .child("Micro")
+      .child(label)
       .child(mark);
   }
 
