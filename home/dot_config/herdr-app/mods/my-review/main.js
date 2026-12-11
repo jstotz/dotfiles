@@ -106,6 +106,10 @@ const DIFF_LINES = 1500, FILE_LINES = 30000, FILE_BYTES = 2_000_000, SHORT_GAP =
 // moment; never start a repo's fsmonitor just because it got focus; never
 // rewrite the index from git diff. Clicked actions such as commit run as is.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
+// "vs <base>" diffs against origin/<base>, as the pull request does, so a stale
+// local <base> never adds commits you just haven't pulled. The panel fetches it
+// in the background at most once per FETCH_EVERY per repo (by `on:root:base`).
+const FETCH_EVERY = 5 * 60_000, lastFetch = new Map();
 // The code font: the terminal's (`font` in settings, JetBrains Mono when
 // unset), one size smaller than the terminal (`font_size`, 14 when unset);
 // `props.font_size` overrides. Rows and widths scale with it.
@@ -292,6 +296,7 @@ export default class Changes extends View {
         const remembered = (shared(SCOPE) ?? {})[scopeKey];
         let [scope, sha] = wanted ? ["commit", wanted] : root === this.root ? [this.scope, this.sha] : remembered?.startsWith("commit:") ? ["commit", remembered.slice(7)] : [remembered ?? null, null];
         const info = hasHead ? await this.scopes(git, scope === "commit" ? sha : null) : { branch: null, base: null, last: null, merge: null, commit: null };
+        if (info.base) this.fetchBase(root, on, info.base, cx);
         if (!scope) scope = info.merge ? "branch" : "work";
         if (scope === "branch" && !info.merge) scope = "work";
         if (scope === "last" && !info.last) scope = "work";
@@ -744,7 +749,8 @@ export default class Changes extends View {
 
   // What this repo can be reviewed against: its branch, the base branch
   // (props.base, else origin/HEAD, else main, else master), the merge
-  // base with it (null when on the base itself), HEAD's short hash
+  // base with origin/<base> (local <base> when there is no remote one;
+  // null when on the base itself), HEAD's short hash
   // when it has a parent, and the picked commit `sha` (null when it is gone).
   async scopes(git, sha) {
     const out = async (args) => { const r = await git(args); return r.code === 0 ? r.stdout.trim() : null; };
@@ -754,7 +760,7 @@ export default class Changes extends View {
     if (!base) for (const b of ["main", "master"]) { if (await out(["rev-parse", "--verify", "-q", `refs/heads/${b}`]) !== null) { base = b; break; } }
     let merge = null;
     if (base && branch !== base) {
-      const baseRef = (await out(["rev-parse", "--verify", "-q", `refs/heads/${base}`])) !== null ? base : `origin/${base}`;
+      const baseRef = (await out(["rev-parse", "--verify", "-q", `refs/remotes/origin/${base}`])) !== null ? `origin/${base}` : base;
       merge = await out(["merge-base", baseRef, "HEAD"]);
       if (merge && (await out(["rev-parse", "HEAD"])) === merge) merge = null;
     }
@@ -771,6 +777,22 @@ export default class Changes extends View {
       }
     }
     return { branch, base, merge, last, subject, commit };
+  }
+
+  // Brings origin/<base> up to date in the background (see FETCH_EVERY), and
+  // refreshes when it moved: the folder watcher does not cover a remote repo.
+  fetchBase(root, on, base, cx) {
+    const k = `${on ?? ""}:${root}:${base}`;
+    if (Date.now() - (lastFetch.get(k) ?? 0) < FETCH_EVERY) return;
+    lastFetch.set(k, Date.now());
+    const ref = `refs/remotes/origin/${base}`, at = async () => (await exec("git", [...READ, "rev-parse", "-q", "--verify", ref], { cwd: root, on })).stdout.trim();
+    cx.spawn(async (cx) => {
+      try {
+        const before = await at();
+        const r = await exec("git", ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${base}:${ref}`], { cwd: root, on });
+        if (r.code === 0 && (await at()) !== before && this.root === root) this.refresh(cx);
+      } catch {}
+    });
   }
 
   // The scope's name for the header and the submit message.

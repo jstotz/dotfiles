@@ -87,7 +87,7 @@ function rangeOf(root: string, scope: string): string[] {
     let base = git(root, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD'], true)?.trim().replace(/^refs\/remotes\/origin\//, '') || '';
     if (!base) base = ['main', 'master'].find((b) => head(`refs/heads/${b}`)) ?? '';
     if (!base) throw new Error('no base branch (origin/HEAD, main or master)');
-    const merge = git(root, ['merge-base', head(`refs/heads/${base}`) ? base : `origin/${base}`, 'HEAD']).trim();
+    const merge = git(root, ['merge-base', head(`refs/remotes/origin/${base}`) ? `origin/${base}` : base, 'HEAD']).trim();
     return [merge];
   }
   if (scope.startsWith('commit:')) {
