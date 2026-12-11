@@ -3,13 +3,14 @@
 // it, and "blocked" while it waits on you (a permission prompt or a choice).
 // On either, this reads the reply from Micro's transcript, toasts its headline
 // (a click summons Micro), and keeps it unread until you look: shared as
-// UNREAD for the sidebar footer's pill, and as the Dock badge. Looking moves
-// the status on, which clears both.
+// UNREAD for the sidebar footer's pill, and as the Dock badge. Opening Micro
+// (its terminal taking the keyboard) clears both. Its status alone can't say
+// so: peeking at a terminal doesn't count as looking, so it stays "done".
 //
 // Questions are louder than answers: the blocked sound and a warning toast. A
 // reply counts as a question when its last line ends in "?", which Micro's
 // prompt (~/.config/herdr/micro/AGENTS.md) asks it to keep to.
-import { exec, home, notify, playSound, setBadge, setShared, shared, terminals } from "herdr";
+import { exec, focused, home, notify, playSound, setBadge, setShared, shared, terminals } from "herdr";
 
 export const UNREAD = "micro.unread";
 
@@ -19,10 +20,12 @@ const transcripts = () => `${home()}/.claude/projects/${`${home()}/.config/herdr
 
 let seen = null;
 
-// Call from render: terminals() is live, so this runs on every status change.
+// Call from render: terminals() and focused() are live, so this runs on every
+// status and focus change.
 export function watch() {
   const term = terminals().find((x) => x.name === NAME && x.state === "live");
   const status = term ? (term.status ?? "idle") : "off";
+  if (term && focused()?.terminal === term.address) clear();
   if (status === seen) return;
   const first = seen === null;
   seen = status;
@@ -34,7 +37,7 @@ export function watch() {
 
 async function announce(term, status) {
   const entries = await recent(term);
-  if (seen !== status) return; // you looked while it was being read
+  if (seen !== status || focused()?.terminal === term.address) return; // you looked while it was being read
   const n = status === "blocked" ? waiting(entries) : reply(entries);
   setShared(UNREAD, { ...n, at: Date.now() });
   setBadge(n.kind === "answer" ? "1" : "?");
