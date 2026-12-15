@@ -45,13 +45,25 @@ test('a pending review request waits on the reviewer', () => {
   expect(prTurns(pr({ author: { login: 'bob' }, reviewRequests: [{ login: 'Me' }] }), 'me')[0].you).toBe(true);
 });
 
-test('requested changes wait on the author until it pushes or replies, then on the reviewer', () => {
+test('requested changes wait on the author until it asks the reviewer again', () => {
   const asked = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', AFTER)] });
   expect(prTurns(asked, 'me')).toEqual([you(['me'], 'Address changes requested by @alice')]);
   const pushed = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', BEFORE)] });
-  expect(prTurns(pushed, 'me')).toEqual([you(['alice'], 'Re-review after changes')]);
+  expect(prTurns(pushed, 'me')).toEqual([you(['me'], 'Re-request review from @alice')]);
   const replied = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', AFTER), review('me', 'COMMENTED', '2026-11-04')] });
-  expect(prTurns(replied, 'me')[0].on).toEqual(['alice']);
+  expect(prTurns(replied, 'me')).toEqual([you(['me'], 'Re-request review from @alice')]);
+  const reasked = pr({ latestReviews: [review('alice', 'CHANGES_REQUESTED', BEFORE)], reviewRequests: [{ login: 'alice' }] });
+  expect(prTurns(reasked, 'me')).toEqual([you(['alice'], 'Review requested')]);
+});
+
+test('a push after my requested changes leaves the turn with the author, not me', () => {
+  const theirs = pr({
+    author: { login: 'tommy' },
+    latestReviews: [review('me', 'CHANGES_REQUESTED', BEFORE)],
+    reviewRequests: [{ login: 'erik' }],
+    reviewDecision: 'CHANGES_REQUESTED',
+  });
+  expect(prTurns(theirs, 'me')).toEqual([you(['tommy'], 'Re-request review from @me'), you(['erik'], 'Review requested')]);
 });
 
 test('new review comments wait on the author, alongside any review still owed', () => {

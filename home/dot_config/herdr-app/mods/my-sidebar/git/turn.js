@@ -3,7 +3,9 @@
 //
 // The PR is pr-status.js's (pr-query.js normalizes it). The author's last word is the
 // later of the head commit and the author's own latest review (replying to review
-// threads makes one), so answering a comment without pushing hands the turn back.
+// threads makes one), so answering a comment without pushing counts as an answer.
+// A reviewer who asked for changes owes nothing more until the author asks them again:
+// pushing or replying only leaves the author owing that request.
 // Bots' reviews are left out: they never wait on anybody, and few want a reply.
 
 const same = (a, b) => Boolean(a && b) && a.toLowerCase() === b.toLowerCase();
@@ -44,12 +46,11 @@ export function prTurns(pr, me) {
   else if (pr.checks === "FAILURE" || pr.checks === "ERROR") owed = "Fix failing checks";
   else if (unanswered.length) owed = `Address changes requested by ${list(unanswered)}`;
   else if (comments.length) owed = `Reply to ${list(comments)}`;
+  else if (changes.length) owed = `Re-request review from ${list(changes.map((r) => r.author.login))}`;
 
   // Reviewers owe theirs whatever the author owes: drafts ask for early feedback too.
-  // Those who asked for changes the author has since answered owe a re-review.
-  const answered = changes.filter((r) => !newer(r)).map((r) => r.author.login);
-  const reviewers = [...requested, ...answered];
-  const reviewTurn = reviewers.length ? turn(reviewers, requested.length ? "Review requested" : "Re-review after changes") : null;
+  // Only a pending request puts a reviewer on the hook, re-reviews included.
+  const reviewTurn = requested.length ? turn(requested, "Review requested") : null;
 
   if (owed) return [toAuthor(owed), ...(reviewTurn ? [reviewTurn] : [])];
   if (reviewTurn) return [reviewTurn];
