@@ -8,14 +8,6 @@ const PERSONAL = 'Default';
 const RELEASE = 'Profile 1';
 const AXLEAUTO = 'Profile 3';
 
-// Hammerspoon 2's JavaScriptCore has no URL class, so split links by hand.
-function parse(href) {
-  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)([^?#]*)/i.exec(href);
-  if (!m) return { host: '', path: '' };
-  const host = m[1].replace(/^[^@]*@/, '').replace(/:\d+$/, '').toLowerCase();
-  return { host, path: m[2] };
-}
-
 // The host is one of these domains or a subdomain of one.
 const onDomain = (...domains) => ({ host }) =>
   domains.some((d) => host === d || host.endsWith(`.${d}`));
@@ -37,8 +29,9 @@ const RULES = [
   // vercel.com fall through to AxleAuto.
 ];
 
-function profileFor(href) {
-  const link = parse(href);
+// Takes a link's parts as hs.http.urlParts gives them; only host and path are read.
+function profileFor(parts) {
+  const link = { host: (parts?.host ?? '').toLowerCase(), path: parts?.path ?? '' };
   const rule = RULES.find((r) => r.match(link));
   return rule ? rule.profile : AXLEAUTO;
 }

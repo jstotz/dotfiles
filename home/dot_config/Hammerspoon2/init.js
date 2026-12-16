@@ -7,7 +7,7 @@ hs.ipc.start();
 const { profileFor } = require('./link-routing.js');
 
 hs.urlevent.httpCallback = (scheme, host, params, fullURL) => {
-  const profile = profileFor(fullURL);
+  const profile = profileFor(hs.http.urlParts(fullURL));
   // open -n starts a second Chrome process, which hands the link to the running Chrome in
   // that profile and exits.
   hs.task

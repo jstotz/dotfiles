@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
-import { profileFor } from '../home/dot_config/Hammerspoon2/link-routing.js';
+import { profileFor as profileForParts } from '../home/dot_config/Hammerspoon2/link-routing.js';
+
+// Stands in for hs.http.urlParts, which, like it, keeps the host's case and returns null for
+// links it can't parse.
+const urlParts = (href: string) => {
+  if (!URL.canParse(href)) return null;
+  const u = new URL(href);
+  return { host: u.host.replace(/:\d+$/, ''), path: u.pathname };
+};
+const profileFor = (href: string) => profileForParts(urlParts(href));
 
 const PERSONAL = 'Default';
 const RELEASE = 'Profile 1';
@@ -30,7 +39,7 @@ test('other GitHub links and AxleAuto tools open in AxleAuto', () => {
   expect(profileFor('https://vercel.com/axleauto')).toBe(AXLEAUTO);
 });
 
-test('hosts are read without case, ports or credentials, and lookalikes do not match', () => {
+test('hosts match without case, lookalikes do not match, and unparseable links fall back', () => {
   expect(profileFor('https://WWW.YouTube.com:443/x')).toBe(PERSONAL);
   expect(profileFor('https://user@fastmail.com/')).toBe(PERSONAL);
   expect(profileFor('https://notyoutube.com/')).toBe(AXLEAUTO);
