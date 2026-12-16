@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { assign, nest, parse, parseFile, remove, rename, resolveSpace, setPinned, within } from '../home/dot_local/lib/herdr-space-group/main';
+import { assign, closedPin, nest, parse, parseFile, prune, remove, rename, resolveSpace, setPinned, within } from '../home/dot_local/lib/herdr-space-group/main';
 
 const fresh = () => parse(JSON.stringify({ groups: [
   { name: 'customer-agent', spaces: ['a', 'b'], pinned: ['b'] },
@@ -21,11 +21,46 @@ test('moving to a new name makes the group; New means no group', () => {
   expect(groups.some((g) => g.spaces.includes('a'))).toBe(false);
 });
 
-test('pins need a group and keep pin order', () => {
+test('pins keep pin order; an ungrouped space pins in New', () => {
   const groups = fresh();
-  setPinned(groups, 'a', true);
+  const loose: string[] = [];
+  setPinned(groups, 'a', true, loose);
   expect(groups[0].pinned).toEqual(['b', 'a']);
-  expect(() => setPinned(groups, 'z', true)).toThrow('no group');
+  setPinned(groups, 'home', true, loose);
+  setPinned(groups, 'dotfiles', true, loose);
+  expect(loose).toEqual(['home', 'dotfiles']);
+  setPinned(groups, 'home', false, loose);
+  expect(loose).toEqual(['dotfiles']);
+});
+
+test('moving a space into a group leaves its New pin behind', () => {
+  const groups = fresh();
+  const loose = ['home'];
+  assign(groups, 'home', 'reviews', loose);
+  expect(loose).toEqual([]);
+  expect(groups[1].spaces).toEqual(['c', 'home']);
+});
+
+test('only pinned spaces are remembered, and New pins are ungrouped', () => {
+  const record = { name: 'Home', named: true, folder: '/Users/me', machine: null };
+  const state = parseFile(JSON.stringify({
+    groups: [{ name: 'reviews', spaces: ['c'], pinned: ['c'] }],
+    pinned: ['home', 'c', 'home'],
+    saved: { home: record, c: { name: 'C' }, gone: { name: 'Gone' }, bad: { folder: '/x' } },
+  }));
+  expect(state.pinned).toEqual(['home']);
+  expect(Object.keys(state.saved)).toEqual(['home', 'c']);
+  expect(state.saved.c).toEqual({ name: 'C', named: true, folder: null, machine: null });
+  state.pinned = [];
+  expect(Object.keys(prune(state).saved)).toEqual(['c']);
+});
+
+test('a closed pinned space resolves by id or remembered name', () => {
+  const saved = { sp1: { name: 'Home', named: true, folder: '/h', machine: null }, sp2: { name: 'x', named: true, folder: null, machine: null }, sp3: { name: 'x', named: true, folder: null, machine: null } };
+  expect(closedPin(saved, 'sp1')).toBe('sp1');
+  expect(closedPin(saved, 'Home')).toBe('sp1');
+  expect(closedPin(saved, 'x')).toBe(null);
+  expect(closedPin(saved, 'nope')).toBe(null);
 });
 
 test('renaming onto an existing group merges them; New is reserved', () => {

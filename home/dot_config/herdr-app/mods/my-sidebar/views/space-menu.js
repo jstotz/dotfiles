@@ -4,8 +4,8 @@
 // ↑/↓ move, Enter runs, Esc closes.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, spaces, panes, exec } from "herdr";
-import { spaceGroups, DEFAULT_GROUP } from "../git/groups.js";
+import { run, props, closeOverlay, openOverlay, theme, spaces, panes, exec, setShared } from "herdr";
+import { spaceGroups, DEFAULT_GROUP, REOPEN_KEY } from "../git/groups.js";
 import { spaceFolder } from "../git/checkouts.js";
 import { isArchiving } from "../git/archive.js";
 import { TEXT, Icon } from "./ui.js";
@@ -109,7 +109,17 @@ export class SpaceMenu {
     ];
   }
 
+  // A closed pinned space, listed so it can come back.
+  closedItems(id) {
+    const save = (promise) => promise.catch((e) => console.warn(`my-sidebar groups: ${e.message}`));
+    return [
+      ["Reopen", "refresh", () => setShared(REOPEN_KEY, { id, at: Date.now() })],
+      ["Unpin", "pin-off", () => save(spaceGroups.setPinned(id, false))],
+    ];
+  }
+
   spaceItems(id) {
+    if (!spaces().some((s) => s.id === id)) return this.closedItems(id);
     const group = spaceGroups.groupOf(id);
     const others = spaceGroups.names().filter((name) => name !== group?.name);
     const save = (promise) => promise.catch((e) => console.warn(`my-sidebar groups: ${e.message}`));
@@ -136,13 +146,9 @@ export class SpaceMenu {
       ]),
       ...(group ? [[`Move to ${DEFAULT_GROUP}`, "layers", () => save(spaceGroups.assign(id, null)), !others.length]] : []),
       ["New group…", "plus", () => prompt({ mode: "new", space: id }), !others.length && !group],
-      ...(group
-        ? [
-            spaceGroups.isPinned(id)
-              ? [`Unpin from ${group.name}`, "pin-off", () => save(spaceGroups.setPinned(id, false))]
-              : [`Pin in ${group.name}`, "pin", () => save(spaceGroups.setPinned(id, true))],
-          ]
-        : []),
+      spaceGroups.isPinned(id)
+        ? [group ? `Unpin from ${group.name}` : "Unpin", "pin-off", () => save(spaceGroups.setPinned(id, false))]
+        : [group ? `Pin in ${group.name}` : "Pin", "pin", () => save(spaceGroups.setPinned(id, true))],
       ["Set parent…", "git-branch", () => pickParent(id), true],
       ...(spaceGroups.parentOf(id)
         ? [["Remove parent", "x", () => save(spaceGroups.nest(id, null))]]

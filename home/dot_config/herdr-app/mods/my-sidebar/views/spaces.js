@@ -31,7 +31,7 @@ import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge, Rail } from "./ui.js";
-import { spaceGroups, DEFAULT_GROUP, within } from "../git/groups.js";
+import { spaceGroups, DEFAULT_GROUP, within, reopenPinned, REOPEN_KEY } from "../git/groups.js";
 import { isArchiving, runArchives } from "../git/archive.js";
 import { READY_KEY, prsDone, warnings } from "../git/ready.js";
 import { TASKS_KEY, prId, annotate } from "../git/reviews.js";
@@ -177,6 +177,7 @@ export class Spaces {
     this.activeAt = -1; // the active space's row among the list's children, -1 when not drawn
     this.rowAt = new Map(); // "space:<id>", "group-of:<member id>", "machine:<name>" -> list child
     this.revealAsk = shared(REVEAL_KEY)?.at ?? 0;
+    this.reopenAsk = shared(REOPEN_KEY)?.at ?? 0;
     this.machines = [];
     this.folded = new Set();
     try {
@@ -213,11 +214,18 @@ export class Spaces {
   checkNew(cx) {
     const now = Date.now();
     const sp = spaces();
-    this.updateColors(sp);
+    // Closed pinned spaces keep their color for when they're back.
+    this.updateColors([...sp, ...this.closedPins(sp)]);
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const ps = panes();
     this.publishParents(sp, ps);
     this.publishTrails(sp, ps);
+    this.rememberPinned(sp, ps, cx);
+    const reopen = shared(REOPEN_KEY);
+    if (reopen?.at > this.reopenAsk) {
+      this.reopenAsk = reopen.at;
+      this.reopen({ id: reopen.id }, cx);
+    }
     const places = sp.map((s) => {
       const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
       const folder = spaceFolder(s, ps);
@@ -236,9 +244,40 @@ export class Spaces {
     github.tick(cx, { reviews: prs && this.settings.review_requests, assigned: prs && this.settings.assigned_issues });
     this.publishReady(sp, ps, cx);
     if (this.settings.pull_request_status) this.publishTasks(sp, ps, cx);
-    const due = this.due(now, sp, ps);
+    // Closed pinned spaces keep their git read, so their worktrees stay nested beneath them.
+    const due = this.due(now, [...sp, ...this.closedPins(sp)], ps);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
+  }
+
+  // Pinned spaces that are closed, as stand-ins built from where they were.
+  closedPins(sp = spaces()) {
+    const open = new Set(sp.map((s) => s.id));
+    return spaceGroups
+      .pinnedIds()
+      .filter((id) => !open.has(id) && spaceGroups.saved[id])
+      .map((id) => {
+        const { name, folder, machine } = spaceGroups.saved[id];
+        return { id, name, folder, machine, tabs: [], closed: true };
+      });
+  }
+
+  // Where each open pinned space is, written only when it changes, so a closed one
+  // can be listed and reopened there.
+  rememberPinned(sp, ps, cx) {
+    if (checking() || this.remembering) return;
+    const records = {};
+    for (const s of sp) {
+      if (!spaceGroups.isPinned(s.id)) continue;
+      const record = { name: s.name, named: s.named !== false, folder: spaceFolder(s, ps) ?? null, machine: s.machine ?? null };
+      if (JSON.stringify(spaceGroups.saved[s.id]) !== JSON.stringify(record)) records[s.id] = record;
+    }
+    if (!Object.keys(records).length) return;
+    this.remembering = true;
+    spaceGroups
+      .remember(records, cx)
+      .catch((e) => console.warn(`my-sidebar pins: ${e.message}`))
+      .finally(() => (this.remembering = false));
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -551,6 +590,9 @@ export class Spaces {
     // A space nested under an open space hangs beneath it, wherever the parent is.
     // A loop someone wrote into the file by hand nests nothing.
     const open = new Set(all.map((r) => r.w.id));
+    // Closed pinned spaces keep their place, drawn dim until clicked open again.
+    // With their git, a closed main checkout still holds its repo's worktrees.
+    this.closedPins(sp).forEach((w, n) => all.push({ w, i: sp.length + n, g: this.git[checkoutKey(w, ps)] ?? null }));
     const parentOf = (id) => {
       const parent = spaceGroups.parentOf(id);
       return parent && open.has(parent) && !within(spaceGroups.parents, parent, id) ? parent : null;
@@ -634,11 +676,14 @@ export class Spaces {
       else loose.push(r);
     }
     if (!named.size) {
-      members.forEach((r, i) => emit(r, line ? [...base, end(i, members.length)] : base, isWorktree(r)));
+      const pinned = spaceGroups.pinned;
+      const place = (r) => (pinned.includes(r.w.id) ? pinned.indexOf(r.w.id) : Infinity);
+      const sorted = [...members].sort((a, b) => place(a) - place(b) || a.i - b.i);
+      sorted.forEach((r, i) => emit(r, line ? [...base, end(i, sorted.length)] : base, isWorktree(r)));
       return;
     }
     const groups = [
-      ...(loose.length ? [{ name: DEFAULT_GROUP, rows: loose, pinned: [] }] : []),
+      ...(loose.length ? [{ name: DEFAULT_GROUP, rows: loose, pinned: spaceGroups.pinned }] : []),
       ...spaceGroups.groups
         .filter((g) => named.has(g.name))
         .map((g) => ({ name: g.name, rows: named.get(g.name), pinned: g.pinned })),
@@ -715,7 +760,9 @@ export class Spaces {
     const draw = (r) =>
       r.group
         ? collapsed ? [] : [this.groupRow(r, t)]
-        : collapsed ? [this.compact(r, t)] : [this.row(r, t), ...(this.under?.(r) ?? [])];
+        : r.w.closed
+          ? [collapsed ? this.closedCompact(r, t) : this.closedRow(r, t)]
+          : collapsed ? [this.compact(r, t)] : [this.row(r, t), ...(this.under?.(r) ?? [])];
     const remote = [
       ...new Set([
         ...rows.map((r) => (r.group ? r.machine : r.w.machine)).filter(Boolean),
@@ -1267,6 +1314,70 @@ export class Spaces {
       .child(dragged.flex_1().min_w(0));
   }
 
+  // A closed pinned space, in its place; a click opens it again where it was. Dim only
+  // when nothing is beneath it: holding child spaces or worktrees, it still reads as in use.
+  closedRow(r, t) {
+    const { w, rails } = r;
+    const row = h_flex()
+      .id(`space-${w.id}`)
+      .px(8)
+      .h(rowHeight({ rails }))
+      .flex_none()
+      .gap(7)
+      .items_center()
+      .rounded(6)
+      .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", () => this.menu(w))
+      .when(rails.length > 0 && !this.under, (el) => el.pl(8 + 22 * rails.length))
+      // The fold control and rolled-up status stay full strength: they're for what's beneath.
+      .children(this.leading?.(w) ?? [])
+      // Only the name reopens it, so folding what's beneath doesn't.
+      .child(
+        h_flex()
+          .id(`space-reopen-${w.id}`)
+          .flex_1()
+          .min_w(0)
+          .gap(7)
+          .items_center()
+          .when(!r.kids, (el) => el.opacity(0.5))
+          .cursor_pointer()
+          .tooltip(`Closed. Click to reopen${w.folder ? ` in ${w.folder}` : ""}`)
+          .on_click((_e, cx) => this.reopen(w, cx))
+          .child(this.avatar(w, t))
+          .child(div().flex_1().min_w(0).truncate().text_color(r.kids ? t.foreground : t.muted).child(w.name)),
+      )
+      .children(this.trailing?.(w) ?? []);
+    if (!(rails.length && this.under)) return row;
+    return h_flex()
+      .w_full()
+      .min_w(0)
+      .children(rails.map((k) => Rail(k, 13)))
+      .child(row.flex_1().min_w(0));
+  }
+
+  closedCompact({ w }, t) {
+    return h_flex()
+      .id(`space-${w.id}`)
+      .h(26)
+      .flex_none()
+      .justify_center()
+      .items_center()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(`${w.name} (closed). Click to reopen`)
+      .on_click((_e, cx) => this.reopen(w, cx))
+      .child(div().text_color(t.dim).opacity(0.5).child([...w.name][0]?.toUpperCase() ?? "?"));
+  }
+
+  reopen(w, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        await reopenPinned(w.id, cx);
+      } catch (e) {
+        console.warn(`my-sidebar pins: ${e.message}`);
+      }
+    });
+  }
+
   activeBar(t) {
     return div().absolute().left(0).top(5).bottom(5).w(3).rounded(2).bg(t.accent);
   }
@@ -1310,16 +1421,16 @@ export class Spaces {
       });
   }
 
-  // How far in a row's name starts: its tree indent, fold control, icon and pin.
+  // How far in a row's name starts: its tree indent, fold control and icon.
   nameIndent(r) {
     const indent = r.rails.length > 0 && !this.under ? 22 * r.rails.length : 0;
     return indent + this.iconsWidth(r) + 7;
   }
 
-  // The fold control, icon and pin in front of a name, gaps between them included.
-  iconsWidth({ w, worktree }) {
+  // The fold control and icon in front of a name, gaps between them included.
+  iconsWidth({ worktree }) {
     const fold = this.leading ? 15 - 4 + 7 : 0;
-    return fold + (worktree ? 13 : 18) + (spaceGroups.isPinned(w.id) ? 7 + 12 : 0);
+    return fold + (worktree ? 13 : 18);
   }
 
   // Whether the name is too long for one line beside the branch and PR: then it wraps
@@ -1345,7 +1456,6 @@ export class Spaces {
   // right; the branch, PR and ahead/behind beneath it, lined up with the name.
   wrappedTitle(r, t) {
     const { w, g, rails, worktree } = r;
-    const pinned = spaceGroups.isPinned(w.id);
     const trailing = this.trailing?.(w) ?? [];
     const branch = this.shownBranch(g, w.name);
     const tail = this.gitTail(g, w.active, t, w, false);
@@ -1371,8 +1481,7 @@ export class Spaces {
               .items_center()
               .children(this.leading?.(w) ?? [])
               .when(worktree, (el) => el.child(Icon("branch", 13).text_color(t.dim)))
-              .when(!worktree, (el) => el.child(this.avatar(w, t)))
-              .when(pinned, (el) => el.child(Icon("pin", 12).text_color(t.dim).tooltip("Pinned in its group"))),
+              .when(!worktree, (el) => el.child(this.avatar(w, t))),
           )
           .child(
             div()
@@ -1400,7 +1509,6 @@ export class Spaces {
   }
 
   rowTitle({ w, g, rails, worktree }, t) {
-    const pinned = spaceGroups.isPinned(w.id);
     // Deep rows are narrow: the name and branch give way so the PR and fold stay in view.
     return h_flex()
       .w_full()
@@ -1412,7 +1520,6 @@ export class Spaces {
       .children(this.leading?.(w) ?? [])
       .when(worktree, (el) => el.child(Icon("branch", 13).text_color(t.dim)))
       .when(!worktree, (el) => el.child(this.avatar(w, t)))
-      .when(pinned, (el) => el.child(Icon("pin", 12).text_color(t.dim).tooltip("Pinned in its group")))
       // Whole: a name that wouldn't fit beside the branch's minimum wraps instead (wraps).
       .child(div().flex_none().text_color(t.foreground).child(this.spaceName(w, t, false)))
       .child(this.branchName(g, w.name, t))

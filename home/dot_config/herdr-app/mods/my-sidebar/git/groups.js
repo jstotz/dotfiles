@@ -1,14 +1,18 @@
 // Space groups and nesting: named groups of spaces, each with spaces pinned to its
-// top, and spaces nested under other spaces. Kept in a file rather than shared state
+// top, and spaces nested under other spaces. Ungrouped spaces (New) can be pinned too.
+// A pinned space stays listed after it closes: the sidebar remembers where it was
+// (`saved`) and reopens it there when clicked. Kept in a file rather than shared state
 // so agents can change it too, with the herdr-space-group command. A space belongs
 // to at most one group and has at most one parent; while nested, it lists in its group
 // beneath its parent.
 //
 // space-groups/groups.json in the app folder:
 //   { "groups": [ { "name": "reviews", "spaces": ["sp…"], "pinned": ["sp…"] } ],
-//     "parents": { "<child space>": "<parent space>" } }
+//     "parents": { "<child space>": "<parent space>" },
+//     "pinned": ["sp…"],                       ungrouped spaces pinned in New
+//     "saved": { "sp…": { "name", "named", "folder", "machine" } } }   pinned spaces only
 // Group order is the file's order; pinned is a subset of spaces, in pin order.
-import { readTextFile, writeTextFile, watchFolder, appHome, shared, setShared } from "herdr";
+import { readTextFile, writeTextFile, watchFolder, appHome, shared, setShared, spaces, run } from "herdr";
 import * as fs from "fs/promises";
 
 export const DEFAULT_GROUP = "New";
@@ -34,7 +38,26 @@ function parse(text) {
   const parents = {};
   for (const [child, parent] of Object.entries(data.parents ?? {}))
     if (typeof parent === "string" && parent !== child) parents[child] = parent;
-  return { groups, parents };
+  const pinned = Array.isArray(data.pinned) ? data.pinned.filter((s) => typeof s === "string") : [];
+  const saved = {};
+  for (const [id, r] of Object.entries(data.saved ?? {}))
+    if (r && typeof r === "object" && typeof r.name === "string")
+      saved[id] = {
+        name: r.name,
+        named: r.named !== false,
+        folder: typeof r.folder === "string" ? r.folder : null,
+        machine: typeof r.machine === "string" ? r.machine : null,
+      };
+  return prune({ groups, parents, pinned, saved });
+}
+
+// Pins in New belong to ungrouped spaces, and only pinned spaces are remembered.
+function prune(state) {
+  const grouped = new Set(state.groups.flatMap((g) => g.spaces));
+  state.pinned = [...new Set(state.pinned)].filter((s) => !grouped.has(s));
+  const pins = new Set([...state.pinned, ...state.groups.flatMap((g) => g.pinned)]);
+  for (const id of Object.keys(state.saved)) if (!pins.has(id)) delete state.saved[id];
+  return state;
 }
 
 // Whether `space` is `ancestor` or sits somewhere beneath it.
@@ -51,6 +74,8 @@ export class SpaceGroups {
   constructor() {
     this.groups = [];
     this.parents = {};
+    this.pinned = []; // ungrouped spaces pinned in New
+    this.saved = {}; // pinned space -> { name, named, folder, machine }, to reopen it
     this.text = undefined; // never read: the first reload always applies
   }
 
@@ -85,7 +110,7 @@ export class SpaceGroups {
     const text = await readTextFile(file()).catch(() => null);
     if (text === this.text) return;
     this.text = text;
-    ({ groups: this.groups, parents: this.parents } = parse(text));
+    ({ groups: this.groups, parents: this.parents, pinned: this.pinned, saved: this.saved } = parse(text));
     // Another copy (a menu) may have read it first: a shared change redraws them all.
     setShared("my-sidebar.groups-rev", (shared("my-sidebar.groups-rev") ?? 0) + 1);
     cx?.notify();
@@ -96,27 +121,37 @@ export class SpaceGroups {
   }
 
   isPinned(spaceId) {
-    return Boolean(this.groupOf(spaceId)?.pinned.includes(spaceId));
+    const group = this.groupOf(spaceId);
+    return group ? group.pinned.includes(spaceId) : this.pinned.includes(spaceId);
+  }
+
+  // Every pinned space, open or closed.
+  pinnedIds() {
+    return [...this.pinned, ...this.groups.flatMap((g) => g.pinned)];
   }
 
   names() {
     return this.groups.map((g) => g.name);
   }
 
-  // Applies `change` to a fresh copy of the file and writes it back only if no one
-  // else wrote meanwhile; on a clash it rereads and tries again.
+  // Applies `change(groups, parents, state)` to a fresh copy of the file and writes it
+  // back only if no one else wrote meanwhile; on a clash it rereads and tries again.
   async update(change, cx) {
     await fs.mkdir(folder(), { recursive: true }).catch(() => {});
     for (let attempt = 0; attempt < 5; attempt++) {
       const before = await readTextFile(file()).catch(() => null);
-      const { groups, parents } = parse(before);
-      change(groups, parents);
-      const after = JSON.stringify({ groups, parents }, null, 2) + "\n";
+      const state = parse(before);
+      change(state.groups, state.parents, state);
+      const { groups, parents, pinned, saved } = prune(state);
+      const after = JSON.stringify({ groups, parents, pinned, saved }, null, 2) + "\n";
+      if (after === before) return;
       try {
         await writeTextFile(file(), after, before);
         this.text = after;
         this.groups = groups;
         this.parents = parents;
+        this.pinned = pinned;
+        this.saved = saved;
         // The sidebar and its menus are separate copies: a shared change redraws them all.
         setShared("my-sidebar.groups-rev", (shared("my-sidebar.groups-rev") ?? 0) + 1);
         cx?.notify();
@@ -130,7 +165,8 @@ export class SpaceGroups {
 
   // Moves a space into `name` (made if new), or out of every group with null.
   assign(spaceId, name, cx) {
-    return this.update((groups) => {
+    return this.update((groups, _parents, state) => {
+      state.pinned = state.pinned.filter((s) => s !== spaceId);
       for (const g of groups) {
         g.spaces = g.spaces.filter((s) => s !== spaceId);
         g.pinned = g.pinned.filter((s) => s !== spaceId);
@@ -143,11 +179,39 @@ export class SpaceGroups {
   }
 
   setPinned(spaceId, pinned, cx) {
-    return this.update((groups) => {
+    return this.update((groups, _parents, state) => {
       const group = groups.find((g) => g.spaces.includes(spaceId));
-      if (!group) return;
-      group.pinned = group.pinned.filter((s) => s !== spaceId);
-      if (pinned) group.pinned.push(spaceId);
+      const list = group ? group.pinned : state.pinned;
+      const kept = list.filter((s) => s !== spaceId);
+      if (pinned) kept.push(spaceId);
+      if (group) group.pinned = kept;
+      else state.pinned = kept;
+    }, cx);
+  }
+
+  // Records where open pinned spaces are, so they can come back after closing.
+  remember(records, cx) {
+    return this.update((_groups, _parents, state) => Object.assign(state.saved, records), cx);
+  }
+
+  // A reopened space takes the closed one's place: group, pin, parent and record.
+  replace(oldId, newId, cx) {
+    return this.update((groups, parents, state) => {
+      const swap = (list) => list.map((s) => (s === oldId ? newId : s));
+      for (const g of groups) {
+        g.spaces = swap(g.spaces);
+        g.pinned = swap(g.pinned);
+      }
+      state.pinned = swap(state.pinned);
+      for (const [child, parent] of Object.entries(parents)) {
+        if (parent === oldId) parents[child] = newId;
+        if (child === oldId) {
+          parents[newId] = parents[child];
+          delete parents[child];
+        }
+      }
+      if (state.saved[oldId]) state.saved[newId] = state.saved[oldId];
+      delete state.saved[oldId];
     }, cx);
   }
 
@@ -201,3 +265,38 @@ export class SpaceGroups {
 // Every space-group view in this mod shares one store, so a menu's change shows
 // in the sidebar at once.
 export const spaceGroups = new SpaceGroups();
+
+const reopening = new Set();
+
+// A menu asks the sidebar to reopen a space (shared { id, at }): a popup's tasks end
+// when it closes, the sidebar's don't.
+export const REOPEN_KEY = "my-sidebar.reopen";
+
+// Opens a closed pinned space again where it was, in its place in the list.
+export async function reopenPinned(id, cx) {
+  const saved = spaceGroups.saved[id];
+  if (!saved || reopening.has(id) || spaces().some((s) => s.id === id)) return;
+  reopening.add(id);
+  try {
+    const before = new Set(spaces().map((s) => s.id));
+    run("space.new", {
+      ...(saved.named ? { name: saved.name } : {}),
+      ...(saved.folder ? { folder: saved.folder } : {}),
+      ...(saved.machine ? { machine: saved.machine } : {}),
+    });
+    for (let i = 0; i < 50; i++) {
+      const made = spaces().filter((s) => !before.has(s.id) && (s.machine ?? null) === saved.machine);
+      const added = made.find((s) => s.folder === saved.folder) ?? made[0];
+      if (added) {
+        // Its tile color comes along to the new id.
+        const colors = shared("space.colors") ?? {};
+        if (colors[id]) setShared("space.colors", { ...colors, [added.id]: colors[id] });
+        return await spaceGroups.replace(id, added.id, cx);
+      }
+      await cx.sleep(100);
+    }
+    throw new Error(`${saved.name} didn't reopen`);
+  } finally {
+    reopening.delete(id);
+  }
+}

@@ -1,6 +1,8 @@
 // Groups and nests Herdr desktop spaces for the my-sidebar mod, which watches the same
 // file. A space is in at most one group, pinned spaces list first in their group, and
-// a nested space shows in its group beneath its parent.
+// a nested space shows in its group beneath its parent. Ungrouped spaces pin in New
+// (`pinned`); the sidebar remembers where pinned spaces are (`saved`) and keeps closed
+// ones listed so they can be reopened.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -8,6 +10,8 @@ import { join } from 'node:path';
 
 export type Group = { name: string; spaces: string[]; pinned: string[] };
 export type Parents = Record<string, string>;
+export type Saved = Record<string, { name: string; named: boolean; folder: string | null; machine: string | null }>;
+export type State = { groups: Group[]; parents: Parents; pinned: string[]; saved: Saved };
 type Space = { id: string; name: string };
 
 export const DEFAULT_GROUP = 'New';
@@ -16,7 +20,7 @@ const USAGE = `usage: herdr-space-group <command>
   list [--json]                groups and their spaces
   set <space> <group>          move a space into a group (made if new)
   unset <space>                move a space back to ${DEFAULT_GROUP}
-  pin <space> | unpin <space>
+  pin <space> | unpin <space>  pinned spaces stay listed when closed
   rename <group> <new-name>    (onto an existing group: merges them)
   delete <group>               its spaces go back to ${DEFAULT_GROUP}
   set-parent <space> <parent>  show a space beneath another space
@@ -27,7 +31,7 @@ terminal belongs to. Space IDs come from \`herdr-app ls\` or \`herdr-app do spac
 
 const file = () => join(process.env.HERDR_APP_HOME || join(homedir(), '.config/herdr-app'), 'space-groups/groups.json');
 
-export function parseFile(text: string | null): { groups: Group[]; parents: Parents } {
+export function parseFile(text: string | null): State {
   let data: any = {};
   try {
     data = JSON.parse(text ?? '{}') ?? {};
@@ -44,7 +48,26 @@ export function parseFile(text: string | null): { groups: Group[]; parents: Pare
   const parents: Parents = {};
   for (const [child, parent] of Object.entries(data.parents ?? {}))
     if (typeof parent === 'string' && parent !== child) parents[child] = parent;
-  return { groups, parents };
+  const pinned: string[] = Array.isArray(data.pinned) ? data.pinned.filter((s: unknown) => typeof s === 'string') : [];
+  const saved: Saved = {};
+  for (const [id, r] of Object.entries<any>(data.saved ?? {}))
+    if (r && typeof r === 'object' && typeof r.name === 'string')
+      saved[id] = {
+        name: r.name,
+        named: r.named !== false,
+        folder: typeof r.folder === 'string' ? r.folder : null,
+        machine: typeof r.machine === 'string' ? r.machine : null,
+      };
+  return prune({ groups, parents, pinned, saved });
+}
+
+// Pins in New belong to ungrouped spaces, and only pinned spaces are remembered.
+export function prune(state: State): State {
+  const grouped = new Set(state.groups.flatMap((g) => g.spaces));
+  state.pinned = [...new Set(state.pinned)].filter((s) => !grouped.has(s));
+  const pins = new Set([...state.pinned, ...state.groups.flatMap((g) => g.pinned)]);
+  for (const id of Object.keys(state.saved)) if (!pins.has(id)) delete state.saved[id];
+  return state;
 }
 
 export const parse = (text: string | null) => parseFile(text).groups;
@@ -65,7 +88,8 @@ export function nest(parents: Parents, space: string, parent: string | null) {
   parents[space] = parent;
 }
 
-export function assign(groups: Group[], space: string, name: string | null) {
+export function assign(groups: Group[], space: string, name: string | null, loose: string[] = []) {
+  loose.splice(0, loose.length, ...loose.filter((s) => s !== space));
   for (const g of groups) {
     g.spaces = g.spaces.filter((s) => s !== space);
     g.pinned = g.pinned.filter((s) => s !== space);
@@ -76,11 +100,13 @@ export function assign(groups: Group[], space: string, name: string | null) {
   group.spaces.push(space);
 }
 
-export function setPinned(groups: Group[], space: string, pinned: boolean) {
+// A grouped space pins in its group; an ungrouped one in `loose`, New's pins.
+export function setPinned(groups: Group[], space: string, pinned: boolean, loose: string[] = []) {
   const group = groups.find((g) => g.spaces.includes(space));
-  if (!group) throw new Error('that space is in no group; set its group first');
-  group.pinned = group.pinned.filter((s) => s !== space);
-  if (pinned) group.pinned.push(space);
+  const list = group ? group.pinned : loose;
+  const kept = list.filter((s) => s !== space);
+  if (pinned) kept.push(space);
+  list.splice(0, list.length, ...kept);
 }
 
 export function rename(groups: Group[], from: string, to: string) {
@@ -120,6 +146,14 @@ export function resolveSpace(arg: string, list: () => Space[], current: () => st
   throw new Error(`no space ${arg}; see herdr-app ls`);
 }
 
+// A closed pinned space, by its id or remembered name, which herdr-app ls no longer lists.
+export function closedPin(saved: Saved, arg?: string): string | null {
+  if (!arg) return null;
+  if (saved[arg]) return arg;
+  const named = Object.keys(saved).filter((id) => saved[id].name === arg);
+  return named.length === 1 ? named[0] : null;
+}
+
 function currentSpace() {
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal) throw new Error('"current" works only in a Herdr desktop terminal ($HC_TERMINAL_ID)');
@@ -129,18 +163,19 @@ function currentSpace() {
 }
 
 // The sidebar writes with a compare-and-swap; write ours atomically beside it.
-function write(groups: Group[], parents: Parents) {
+function write(state: State) {
+  const { groups, parents, pinned, saved } = prune(state);
   const path = file();
   mkdirSync(join(path, '..'), { recursive: true });
-  writeFileSync(path + '.tmp', JSON.stringify({ groups, parents }, null, 2) + '\n');
+  writeFileSync(path + '.tmp', JSON.stringify({ groups, parents, pinned, saved }, null, 2) + '\n');
   renameSync(path + '.tmp', path);
 }
 
-function load() {
+function load(): State {
   try {
     return parseFile(readFileSync(file(), 'utf8'));
   } catch {
-    return { groups: [], parents: {} };
+    return { groups: [], parents: {}, pinned: [], saved: {} };
   }
 }
 
@@ -150,13 +185,16 @@ export function main(argv: string[]) {
     if (!arg) throw new Error(USAGE);
     return resolveSpace(arg, liveSpaces, currentSpace);
   };
-  const { groups, parents } = load();
-  const save = (_groups: Group[]) => write(groups, parents);
+  const state = load();
+  const { groups, parents, pinned, saved } = state;
+  const save = (_groups: Group[]) => write(state);
   switch (command) {
     case 'list': {
-      if (args[0] === '--json') return console.log(JSON.stringify({ groups, parents }, null, 2));
+      if (args[0] === '--json') return console.log(JSON.stringify({ groups, parents, pinned, saved }, null, 2));
       const names = new Map(liveSpaces().map((s) => [s.id, s.name]));
-      const name = (s: string) => names.get(s) ?? `(closed) ${s}`;
+      const name = (s: string) => names.get(s) ?? `(closed) ${saved[s]?.name ?? s}`;
+      if (pinned.length) console.log(DEFAULT_GROUP);
+      for (const s of pinned) console.log(`  * ${name(s)}`);
       const tree = (s: string, depth: number): string[] => [
         `${'  '.repeat(depth)}${name(s)}`,
         ...Object.keys(parents).filter((c) => parents[c] === s).flatMap((c) => tree(c, depth + 1)),
@@ -180,14 +218,16 @@ export function main(argv: string[]) {
       return save(groups);
     case 'set':
       if (!args[1]) throw new Error(USAGE);
-      assign(groups, space(args[0]), args[1]);
+      assign(groups, space(args[0]), args[1], pinned);
       return save(groups);
     case 'unset':
-      assign(groups, space(args[0]), null);
+      assign(groups, space(args[0]), null, pinned);
       return save(groups);
     case 'pin':
+      setPinned(groups, space(args[0]), true, pinned);
+      return save(groups);
     case 'unpin':
-      setPinned(groups, space(args[0]), command === 'pin');
+      setPinned(groups, closedPin(saved, args[0]) ?? space(args[0]), false, pinned);
       return save(groups);
     case 'rename':
       if (!args[1]) throw new Error(USAGE);
