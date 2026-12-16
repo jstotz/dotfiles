@@ -1,0 +1,6 @@
+{
+    "name": "ChromeProfileRouter",
+    "author": "Jay Stotz",
+    "version": "1.0.0",
+    "description": "Opens each link in the Chrome profile its rules choose."
+}
