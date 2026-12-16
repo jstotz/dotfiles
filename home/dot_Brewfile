@@ -1,3 +1,4 @@
+tap 'hammerspoon/tap'
 tap 'ngrok/ngrok'
 tap 'vjeantet/tap'
 
@@ -54,6 +55,7 @@ cask 'font-sf-pro'
 cask 'ghostty'
 cask 'google-chrome'
 cask 'google-cloud-sdk'
+cask 'hammerspoon/tap/hammerspoon2'
 cask 'itsycal'
 cask 'thaw@beta'
 cask 'meetingbar'
