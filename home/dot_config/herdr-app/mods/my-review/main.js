@@ -110,6 +110,8 @@ const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.a
 // local <base> never adds commits you just haven't pulled. The panel fetches it
 // in the background at most once per FETCH_EVERY per repo (by `on:root:base`).
 const FETCH_EVERY = 5 * 60_000, lastFetch = new Map();
+// A refresh still reading the repo after this long is taken to be stuck.
+const STUCK = 30_000;
 // The code font: the terminal's (`font` in settings, JetBrains Mono when
 // unset), one size smaller than the terminal (`font_size`, 14 when unset);
 // `props.font_size` overrides. Rows and widths scale with it.
@@ -255,9 +257,14 @@ export default class Changes extends View {
   }
 
   refresh(cx) {
-    // A refresh for the same place is already on its way; a new place starts its
-    // own at once, and the old one gives up at its next step (key() moved on).
-    if (this.busy || (this.loading && this.loadingFor === key())) return;
+    // A refresh for the same place is already on its way: it runs once more when
+    // it is done, since what changed may have changed after it read it. A new
+    // place starts its own at once, and the old one gives up at its next step
+    // (key() moved on), as does one stuck past STUCK (a git call that never
+    // returned would otherwise turn away every later refresh).
+    if (this.busy) return;
+    if (this.loading && this.loadingFor === key() && Date.now() - this.loadingSince < STUCK) { this.again = true; return; }
+    this.again = false; this.loadingSince = Date.now();
     const { cwd, on } = location(), context = key(), request = shared(OPEN);
     const gen = (this.gen = (this.gen ?? 0) + 1);
     this.loadingFor = context;
@@ -370,6 +377,7 @@ export default class Changes extends View {
         // The list is in: show it, then load every expanded file's diff (the first
         // 60) behind it, stopping when a newer refresh starts.
         this.loading = false; cx.notify();
+        if (this.again) { this.refresh(cx); return; }
         for (const f of files.filter((f) => this.isExpanded(f.path)).slice(0, 60)) {
           if (gen !== this.gen || key() !== context) break;
           // Unchanged since it was loaded (same diff fingerprint): keep it.
@@ -380,7 +388,7 @@ export default class Changes extends View {
           cx.notify();
         }
       } catch (e) { if (key() === context) this.error = String(e); }
-      finally { if (gen === this.gen) { this.loading = false; cx.notify(); } }
+      finally { if (gen === this.gen) { this.loading = false; cx.notify(); if (this.again) this.refresh(cx); } }
     });
   }
 
