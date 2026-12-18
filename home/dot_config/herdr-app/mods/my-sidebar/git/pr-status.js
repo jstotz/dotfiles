@@ -28,10 +28,18 @@ export function prAppearance(pr, colors, viewer = null) {
   if (pr.state === "CLOSED") return { icon: "closed", color: colors.dim, label: "Closed" };
   if (pr.isDraft) return { icon: "draft", color: colors.dim, label: "Draft" };
   const turns = viewer ? prTurns(pr, viewer) : [];
-  const mine = yourTurn(turns);
+  // My move, unless all that's left is pressing merge: that reads as done (green).
+  const mine = turns.some((turn) => turn.you && turn.reason !== "Merge");
   // Someone named owes a move (the author, a reviewer), not only checks or the queue.
-  const theirs = !mine && turns.some((turn) => turn.on.length > 0);
-  const look = (icon, color, label) => ({ icon, color: mine ? colors.ansi1 : theirs ? colors.ansi3 : color, label });
+  const theirs = !yourTurn(turns) && turns.some((turn) => turn.on.length > 0);
+  // No one's move: green on my own PR, grey (step back) on someone else's.
+  const author = pr.author?.login ?? "";
+  const own = Boolean(viewer) && author.toLowerCase() === String(viewer).toLowerCase();
+  const look = (icon, _color, label) => ({
+    icon,
+    color: mine ? colors.ansi1 : theirs ? colors.ansi3 : own || !viewer ? colors.ansi2 : colors.dim,
+    label,
+  });
   const queue = pr.mergeQueueEntry;
   if (queue) {
     const at = queue.position ? ` (#${queue.position})` : "";

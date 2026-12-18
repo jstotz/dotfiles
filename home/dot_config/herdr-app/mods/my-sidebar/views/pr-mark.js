@@ -5,15 +5,17 @@
 // Colour convention, for PRs here and for anything new that shows work in progress
 // (agents already follow it through the theme's blocked / working / done colours):
 //
-//   red     take action. On a PR's number: it waits on me, for any reason (fix checks,
-//           resolve conflicts, review, reply, merge). On the checks marker: the action
-//           is a failed check.
+//   red     take action. On a PR's number: it waits on me (fix checks, resolve
+//           conflicts, review, reply), but not for a merge alone, which reads as done.
+//           On the checks marker: the action is a failed check.
 //   yellow  waiting on something. On a number: on someone else (a reviewer, the
-//           author). On the marker: on automation (checks running, the merge queue's
-//           spinner). This is the theme's working colour, as an agent at work is.
-//   green   nothing pending: no one's move (a queued or auto-merge PR included), or
-//           checks passed.
-//   grey    a draft, whoever's move it is: drafts aren't interesting yet.
+//           author). On the marker: on automation (checks running, or the spinner
+//           while GitHub merges it from the queue or by auto-merge). This is the
+//           theme's working colour, as an agent at work is.
+//   green   done or nothing pending, on my own PR: ready to merge, or no one's move
+//           (queued or set to auto-merge included). On the marker: checks passed.
+//   grey    step back: someone else's PR that's no one's move, or a draft, whoever's
+//           move it is (drafts aren't interesting yet).
 //   purple  merged (the theme's magenta), faded on a stack's lower layers.
 //
 // The number is about people and the marker about automation. Neither says why in
@@ -30,14 +32,19 @@ import { TEXT, Icon } from "./ui.js";
 export const MERGED_FADE = 0.55;
 
 /**
- * What goes beside a PR's number: its checks while open, a spinner while it waits in
- * the merge queue (GitHub merging it is all that's left), a purple check once merged.
+ * What goes beside a PR's number: its checks while open, a spinner while GitHub is
+ * merging it (in the merge queue, or set to auto-merge with its checks passed), a purple
+ * check once merged.
  */
 export function prMarker(pr, t) {
   if (pr.state === "MERGED") return { icon: "check", color: t.ansi5 };
+  const spin = { icon: "spinner", color: t.working ?? t.ansi2, spin: true };
   const queue = pr.state === "OPEN" && pr.mergeQueueEntry;
-  if (queue && queue.state !== "UNMERGEABLE") return { icon: "spinner", color: t.working ?? t.ansi2, spin: true };
-  return checksAppearance(checksSummary(pr), t);
+  if (queue && queue.state !== "UNMERGEABLE") return spin;
+  const checks = checksSummary(pr);
+  // Set to auto-merge with its checks passed: GitHub merges it now, as from the queue.
+  if (pr.state === "OPEN" && pr.autoMergeRequest && checks?.state === "passed") return spin;
+  return checksAppearance(checks, t);
 }
 
 /**
