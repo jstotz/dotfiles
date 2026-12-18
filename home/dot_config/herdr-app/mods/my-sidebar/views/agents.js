@@ -287,8 +287,8 @@ export class Agents {
             .h(17)
             .mr(4)
             .flex_none()
-            .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
-            .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6)),
+            .when(Boolean(l), (el) => el.border_l(0.5).border_color(t.input))
+            .when(l === "└" || l === "├", (el) => el.border_b(0.5).rounded_bl(6)),
         ),
       )
       .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))

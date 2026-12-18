@@ -1177,13 +1177,15 @@ export class Spaces {
 
   // Under a space looking after a stack: one line per PR, bottom of the stack first,
   // a small triangle on the one checked out. Merged layers stay, their titles faded,
-  // so the lines show how far through the stack it is.
-  stackLines(w, list, t, tree) {
+  // so the lines show how far through the stack it is. Each PR's icon lines up with
+  // the space's name: the triangle and its gap sit in front of it.
+  stackLines(r, list, t) {
+    const { w } = r;
     return list.map((row) =>
       h_flex()
         .id(`space-stack-${w.id}-${row.branch}`)
         .h(STACK_LINE)
-        .pl(tree ? 44 : 27)
+        .pl(Math.max(0, this.nameIndent(r) - 10 - 5))
         .pr(2)
         .gap(5)
         .items_center()
@@ -1390,18 +1392,19 @@ export class Spaces {
       .on_mouse_down("right", () => this.menu(w))
       .child(wrapped ? this.wrappedTitle(r, t) : this.rowTitle(r, t))
       .when(hasPRLine, (el) => el.child(this.prLine(w, t, rails.length > 0)))
-      .children(this.stackLines(w, stacked, t, rails.length > 0))
-      // Open beneath a wrapped name, the line from its chevron (centred at the row's 8px
-      // padding plus half its 15px width, where the rows beneath draw their rails) runs
-      // down past the extra lines to them.
-      .when(wrapped && Boolean(this.opened?.(w)), (el) =>
+      .children(this.stackLines(r, stacked, t))
+      // Open beneath a wrapped name, or with PR or stack lines under its title, the line
+      // from its chevron (centred at the row's 8px padding plus half its 15px width, where
+      // the rows beneath draw their rails) runs down past the extra lines to them.
+      .when((wrapped || hasPRLine || stacked.length > 0) && Boolean(this.opened?.(w)), (el) =>
         el.child(
           div()
             .absolute()
             .left(15)
-            .top(5 + NAME_LINE)
+            // An unwrapped title keeps an ordinary row's height at the top.
+            .top(wrapped ? 5 + NAME_LINE : rowHeight({ rails }))
             .bottom(0)
-            .border_l(1.5)
+            .border_l(0.5)
             .border_color(t.input),
         ),
       );
