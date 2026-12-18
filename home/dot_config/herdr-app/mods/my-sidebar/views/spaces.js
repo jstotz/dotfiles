@@ -1217,8 +1217,7 @@ export class Spaces {
           .flex_1()
           .min_w(0)
           .truncate()
-          .text_color(row.current ? t.foreground : t.dim)
-          .when(row.current, (el) => el.font_bold())
+          .text_color(t.dim)
           .child(pr.title ?? row.branch),
       )
       .when(Boolean(who), (el) =>
