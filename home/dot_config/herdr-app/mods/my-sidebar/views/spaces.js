@@ -52,8 +52,8 @@ export const TRAILS_KEY = "my-sidebar.trails";
 
 
 const rowHeight = ({ rails }) => (rails.length ? 26 : 28);
-// One stacked PR's line beneath its space (stackLines).
-const STACK_LINE = 20;
+// One PR's line beneath its space (prRows).
+const PR_LINE = 20;
 const EMPTY_STACKS = new Map();
 // A row's rails carried on beneath it: a branch becomes a line, an end becomes blank.
 export const carry = (rails) => rails.map((k) => (k === "├" ? "│" : k === "└" ? "" : k));
@@ -1060,12 +1060,11 @@ export class Spaces {
       .catch((e) => console.warn(`my-sidebar tasks.json: ${e.message ?? e}`));
   }
 
-  // Ready to archive, in place of the PR badge: the archive icon (click: the
-  // archive confirmation), a mark when archiving would lose work, and the PR number.
-  readyBadge(w, ready, t, compact = false) {
-    const pr = this.checkoutPRs(w)[0];
+  // Ready to archive: the archive icon (click: the archive confirmation) and a mark
+  // when archiving would lose work. Its PRs show on their own lines beneath.
+  readyBadge(w, ready, t) {
     const tip = [`Ready to archive: ${ready.reason}`, ...ready.warnings.map((x) => `Would lose ${x}`), "Click to archive"];
-    const icon = h_flex()
+    return h_flex()
       .id(`space-ready-${w.id}`)
       .gap(2)
       .flex_none()
@@ -1084,15 +1083,9 @@ export class Spaces {
       })
       .child(Icon("archive", 13).flex_none())
       .when(ready.warnings.length > 0, (el) => el.child(div().text_size(TEXT.caption).font_bold().text_color(t.blocked).child("!")));
-    return h_flex()
-      .gap(4)
-      .flex_none()
-      .items_center()
-      .child(icon)
-      .when(!compact && Boolean(pr), (el) => el.child(this.prNumber(w, pr, prAppearance(pr, t))));
   }
 
-  // At the right: the checkout's pull request, and ahead/behind on the selected space.
+  // At the right: ready to archive, and ahead/behind on the selected space.
   // `trailing`, set by the lists view, adds a folded space's status.
   gitTail(g, active, t, w, withTrailing = true) {
     if (w && isArchiving(w.id))
@@ -1105,7 +1098,7 @@ export class Spaces {
         .child("archiving")
         .child(Icon("spinner", 12).text_color(t.muted).spin(900));
     const ready = w && this.ready?.get(w.id);
-    const pr = ready ? this.readyBadge(w, ready, t) : w ? this.prBadge(w, t) : null;
+    const badge = ready ? this.readyBadge(w, ready, t) : null;
     const trailing = w && withTrailing ? (this.trailing?.(w) ?? []) : [];
     return h_flex()
       .flex_none()
@@ -1113,7 +1106,7 @@ export class Spaces {
       .items_center()
       .text_size(TEXT.label)
       .text_color(t.dim)
-      .when(Boolean(pr), (el) => el.child(pr))
+      .when(Boolean(badge), (el) => el.child(badge))
       .when(active && g?.ahead > 0, (el) => el.child(Badge(`\u2191${g.ahead}`)))
       .when(active && g?.behind > 0, (el) => el.child(Badge(`\u2193${g.behind}`)))
       .children(trailing);
@@ -1166,20 +1159,20 @@ export class Spaces {
     cx.notify();
   }
 
-  // Under a space looking after a stack: one line per PR, bottom of the stack first,
-  // a small triangle on the one checked out. Merged layers stay, their titles faded,
-  // so the lines show how far through the stack it is. Each PR's icon lines up with
+  // Under a space: one line per PR (prLines), a stack's bottom first, a small triangle
+  // on the one checked out when there are several. A stack's merged layers stay, their
+  // titles faded, so the lines show how far through the stack it is. Each PR's icon lines up with
   // the space's name: the triangle and its gap sit in front of it. Every number gets the
   // widest one's room and a marker's, so the titles after them line up.
-  stackLines(r, list, t) {
+  prRows(r, list, t) {
     const { w } = r;
     // Digits differ in width in the UI font: size for the widest guess at each.
     const digits = Math.max(0, ...list.map((row) => String(row.number ?? "").length));
     const numberWidth = Math.ceil(textWidth(`#${"0".repeat(digits)}`, TEXT.caption));
     return list.map((row) =>
       h_flex()
-        .id(`space-stack-${w.id}-${row.pr?.repository ?? ""}-${row.number ?? row.branch}`)
-        .h(STACK_LINE)
+        .id(`space-pr-row-${w.id}-${row.pr?.repository ?? ""}-${row.number ?? row.branch}`)
+        .h(PR_LINE)
         .pl(Math.max(0, this.nameIndent(r) - 10 - 5))
         .pr(2)
         .gap(5)
@@ -1193,11 +1186,11 @@ export class Spaces {
             .text_color(t.dim)
             .when(row.current && list.length > 1, (el) => el.tooltip("Checked out").child("\u25b8")),
         )
-        .child(row.pr ? this.stackPR(w, row, t, numberWidth) : this.stackPending(row, t, numberWidth)),
+        .child(row.pr ? this.prRow(w, row, t, numberWidth) : this.prRowPending(row, t, numberWidth)),
     );
   }
 
-  stackPR(w, row, t, numberWidth) {
+  prRow(w, row, t, numberWidth) {
     const { pr } = row;
     const status = prAppearance(pr, t);
     const turns = prTurns(pr, this.prObserver.viewer);
@@ -1240,7 +1233,7 @@ export class Spaces {
 
   // A layer whose PR GitHub hasn't answered for yet, or that has none. One gh stack
   // has marked merged shows the merged icon and number meanwhile, title faded.
-  stackPending(row, t, numberWidth) {
+  prRowPending(row, t, numberWidth) {
     const label = (text) => div().flex_1().min_w(0).truncate().text_color(t.dim).child(text);
     if (!row.merged) return label(row.number ? `#${row.number} ${row.branch}` : row.branch);
     const status = prAppearance({ state: "MERGED" }, t);
@@ -1278,9 +1271,9 @@ export class Spaces {
     return `${pr.repository}#${pr.number} · ${status.label}${checks ? `\n${checks}` : ""}${turn ? `\n${turn}` : ""}\n${pr.title}`;
   }
 
-  // `numberWidth`, in a stack's lines, gives every number the same room and keeps the
-  // marker's slot when there is none, so the titles after them line up.
-  prNumber(w, pr, status, numberWidth = null) {
+  // `numberWidth` gives every number on a space's lines the same room, and the marker's
+  // slot stays when there is none, so the titles after them line up.
+  prNumber(w, pr, status, numberWidth) {
     const checks = this.prMarker(pr);
     const url = pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`;
     const shortcut = window().platform === "macos" ? "Cmd" : "Ctrl";
@@ -1307,9 +1300,8 @@ export class Spaces {
         h_flex()
           .gap(3)
           .items_center()
-          .child(numberWidth ? div().w(numberWidth).flex_none().child(`#${pr.number}`) : `#${pr.number}`)
-          .when(Boolean(checks), (el) => el.child(this.checksMarker(checks)))
-          .when(!checks && Boolean(numberWidth), (el) => el.child(div().size(10).flex_none())),
+          .child(div().w(numberWidth).flex_none().child(`#${pr.number}`))
+          .child(checks ? this.checksMarker(checks) : div().size(10).flex_none()),
       );
   }
 
@@ -1328,63 +1320,33 @@ export class Spaces {
     return Icon(checks.icon, 10).text_color(checks.color);
   }
 
-  prBadge(w, t, compact = false) {
-    const prs = this.checkoutPRs(w);
-    if (!prs.length) return null;
-    // The PR lines beneath the space (prLines) show its PRs in full; only compact rows badge them.
-    if (!compact && this.prLines(w).length) return null;
-    const badge = h_flex().gap(5).flex_none().items_center();
-    // Keep the sidebar width bounded when a branch targets several base repos.
-    for (const pr of prs.slice(0, 1)) {
-      const status = prAppearance(pr, t);
-      // Whose move it is: "you" stands out, someone else's is dim. Compact rows get a dot when it's mine.
-      const turns = prTurns(pr, this.prObserver.viewer);
-      const who = turnLabel(turns, this.prObserver.viewer);
-      const mine = yourTurn(turns);
-      badge.child(
-        h_flex()
-          .id(`space-pr-${w.id}-${pr.repository}-${pr.number}`)
-          .gap(3)
-          .items_center()
-          .text_color(status.color)
-          .tooltip(this.prTip(pr, status))
-          .child(Icon(`${status.icon}`).size(13).flex_none())
-          .when(!compact, (el) => el.child(this.prNumber(w, pr, status)))
-          .when(!compact && Boolean(who), (el) =>
-            el.child(
-              div()
-                .text_size(TEXT.caption)
-                .text_color(mine ? t.blocked : t.dim)
-                .when(mine, (d) => d.font_bold())
-                .child(who),
-            ),
-          )
-          .when(compact && mine, (el) => el.child(div().size(5).rounded(3).bg(t.blocked))),
-      );
-    }
-    if (!compact && prs.length > 1)
-      badge.child(
-        div()
-          .text_size(TEXT.caption)
-          .text_color(t.dim)
-          .tooltip(
-            prs
-              .slice(1)
-              .map((pr) => `${pr.repository}#${pr.number} · ${pr.title}`)
-              .join("\n"),
-          )
-          .child(`+${prs.length - 1}`),
-      );
-    return badge;
+  // On the compact rail, in place of the space's status: its PR's icon in the PR's colour,
+  // with a dot when it's my turn. Full rows show their PRs on lines beneath (prRows).
+  compactPR(w, t) {
+    const pr = this.checkoutPRs(w)[0];
+    if (!pr) return null;
+    const status = prAppearance(pr, t);
+    const mine = yourTurn(prTurns(pr, this.prObserver.viewer));
+    return h_flex()
+      .id(`space-pr-${w.id}-${pr.repository}-${pr.number}`)
+      .gap(3)
+      .flex_none()
+      .items_center()
+      .text_color(status.color)
+      .tooltip(this.prTip(pr, status))
+      .child(Icon(status.icon).size(13).flex_none())
+      .when(mine, (el) => el.child(div().size(5).rounded(3).bg(t.blocked)));
   }
 
-  // Under the row only when the PR lookup failed; the PR itself sits at the row's right.
-  prLine(w, t, tree) {
+
+  // Under the row only when the PR lookup failed, lined up with the PR rows' icons.
+  prErrorLine(r, t) {
+    const { w } = r;
     const status = this.checkoutStatus(w);
     return h_flex()
-      .id(`space-pr-line-${w.id}`)
-      .h(20)
-      .pl(tree ? 44 : 27)
+      .id(`space-pr-error-${w.id}`)
+      .h(PR_LINE)
+      .pl(this.nameIndent(r))
       .items_center()
       .tooltip(`PR refresh failed: ${status.error}`)
       .child(
@@ -1408,7 +1370,7 @@ export class Spaces {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .when(!wrapped, (el) => el.h(rowHeight({ rails }) + (hasPRLine ? 22 : 0) + STACK_LINE * stacked.length))
+      .when(!wrapped, (el) => el.h(rowHeight({ rails }) + (hasPRLine ? PR_LINE : 0) + PR_LINE * stacked.length))
       .when(wrapped, (el) => el.min_h(rowHeight({ rails })).py(5))
       .flex_none()
       .justify_center()
@@ -1421,8 +1383,8 @@ export class Spaces {
       .when(isArchiving(w.id), (el) => el.opacity(0.4))
       .on_mouse_down("right", () => this.menu(w))
       .child(wrapped ? this.wrappedTitle(r, t) : this.rowTitle(r, t))
-      .when(hasPRLine, (el) => el.child(this.prLine(w, t, rails.length > 0)))
-      .children(this.stackLines(r, stacked, t))
+      .when(hasPRLine, (el) => el.child(this.prErrorLine(r, t)))
+      .children(this.prRows(r, stacked, t))
       // Open beneath a wrapped name, or with PR or stack lines under its title, the line
       // from its chevron (centred at the row's 8px padding plus half its 15px width, where
       // the rows beneath draw their rails) runs down past the extra lines to them.
@@ -1586,10 +1548,9 @@ export class Spaces {
     // The list's padding and scrollbar, the row's padding, and rails drawn outside it.
     const outside = 16 + 10 + 16 + (rails.length && this.under ? 20 * rails.length : 0);
     const room = this.width - outside - this.nameIndent(r);
-    const pr = !isArchiving(w.id) && !this.prLines(w).length && this.checkoutPRs(w)[0];
     const beside =
       (isArchiving(w.id) ? 80 : 0) +
-      (pr ? 13 + 3 + textWidth(`#${pr.number} ✓`, TEXT.caption) + 7 : 0) +
+      (this.ready?.get(w.id) ? 22 : 0) +
       (this.trailing?.(w)?.length ? 17 : 0) +
       (w.active && g?.ahead > 0 ? 34 : 0) +
       (w.active && g?.behind > 0 ? 34 : 0);
@@ -1770,7 +1731,7 @@ export class Spaces {
 
   compact({ w, i }, t) {
     const ready = this.ready?.get(w.id);
-    const badge = ready ? this.readyBadge(w, ready, t, true) : this.prBadge(w, t, true);
+    const badge = ready ? this.readyBadge(w, ready, t) : this.compactPR(w, t);
     return h_flex()
       .id(`space-${w.id}`)
       .h(26)
