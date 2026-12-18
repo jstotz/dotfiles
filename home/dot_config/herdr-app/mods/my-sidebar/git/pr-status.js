@@ -3,6 +3,7 @@
 import { exec, shared } from "herdr";
 import { ISSUE_LINK_CONFIG } from "./issues.js";
 import { github, GH } from "./github.js";
+import { findStack } from "./stacks.js";
 
 export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
@@ -49,6 +50,7 @@ export class PRStatusObserver {
     this.entries = new Map(); // Checkout key -> last published PRs or error.
     this.repositories = new Map(); // Checkout key -> its GitHub repositories (owner/name).
     this.issues = new Map(); // Checkout key -> issues linked to its branch ("owner/repo#N", git/issues.js).
+    this.stacks = new Map(); // Checkout key -> its branch's gh stack (git/stacks.js), or null.
     this.loaded = false;
     this.busyAt = 0;
   }
@@ -81,6 +83,7 @@ export class PRStatusObserver {
     for (const key of this.checked.keys()) if (!this.places.has(key)) this.checked.delete(key);
     for (const key of this.repositories.keys()) if (!this.places.has(key)) this.repositories.delete(key);
     for (const key of this.issues.keys()) if (!this.places.has(key)) this.issues.delete(key);
+    for (const key of this.stacks.keys()) if (!this.places.has(key)) this.stacks.delete(key);
     if ((this.busyAt && Date.now() - this.busyAt < BUSY_STALE_MS) || github.paused()) return;
 
     const due = [...this.places].filter(([key, place]) => {
@@ -100,7 +103,14 @@ export class PRStatusObserver {
             const target = await this.target(place, key);
             // Which repositories each checkout holds, for making review worktrees.
             this.repositories.set(key, target ? (target.repositories ?? [target.repository]) : []);
-            if (target) asks.push({ key, place, target });
+            const stack = this.stacks.get(key);
+            // The stack's PRs by number, asked in the same query: its rows need their state.
+            const layers = stack ? stack.branches.filter((b) => b.number) : [];
+            const targets = [
+              ...(target ? [target] : []),
+              ...layers.map((b) => ({ repository: stack.repository, number: b.number })),
+            ];
+            if (targets.length) asks.push({ key, place, target, stack, layers, targets });
             else this.publish(key, place, { prs: [] });
           } catch (error) {
             this.publish(key, place, { error: error.message });
@@ -108,9 +118,15 @@ export class PRStatusObserver {
         }
         // The coordinator's next tick sends these with whatever else is due.
         github.queuePRs(
-          asks.map((a) => a.target),
+          asks.flatMap((a) => a.targets),
           (results) => {
-            asks.forEach((a, i) => this.publish(a.key, a.place, results[i]));
+            let at = 0;
+            for (const a of asks) {
+              const mine = results.slice(at, at + a.targets.length);
+              at += a.targets.length;
+              const own = a.target ? mine.shift() : { prs: [] };
+              this.publish(a.key, a.place, { ...own, stack: a.stack && withPRs(a.stack, a.layers, mine) });
+            }
             this.save();
           },
         );
@@ -133,15 +149,17 @@ export class PRStatusObserver {
     return this.places.has(key) && this.places.get(key).branch === place.branch;
   }
 
-  publish(key, place, { prs, error }) {
+  publish(key, place, { prs, error, stack = null }) {
     if (!this.isCurrent(key, place)) return;
-    if (!error) return this.entries.set(key, { prs, branch: place.branch, updated: Date.now() });
+    if (!error) return this.entries.set(key, { prs, branch: place.branch, stack, updated: Date.now() });
     const previous = this.entries.get(key);
     // Retain last-good status on a network error, but never carry a
     // previous branch's PR across a branch switch.
+    const same = previous?.branch === place.branch;
     this.entries.set(key, {
-      prs: previous?.branch === place.branch ? previous.prs : [],
+      prs: same ? previous.prs : [],
       branch: place.branch,
+      stack: stack ?? (same ? (previous.stack ?? null) : null),
       error,
       updated: previous?.updated,
     });
@@ -160,6 +178,7 @@ export class PRStatusObserver {
       throw new Error("Cannot read checkout branch");
     }
     const branch = head.stdout.trim();
+    this.stacks.set(key, await this.readStack(place, branch));
     const links = await git(["config", "--get-all", `branch.${branch}.${ISSUE_LINK_CONFIG}`]);
     if (links.code === 0 || links.code === 1)
       this.issues.set(key, (links.stdout ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
@@ -181,6 +200,26 @@ export class PRStatusObserver {
     }
     return repositories.size ? { repositories: [...repositories], branch } : null;
   }
+
+  /**
+   * The gh stack holding this branch, from the repository's gh-stack file, or null.
+   * Never throws: a missing or unreadable file only means no stack rows.
+   */
+  async readStack(place, branch) {
+    const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: place.folder,
+      on: place.machine,
+    }).catch(() => null);
+    if (common?.code !== 0) return null;
+    const file = await exec("cat", [`${common.stdout.trim()}/gh-stack`], { on: place.machine }).catch(() => null);
+    return file?.code === 0 ? findStack(file.stdout, branch) : null;
+  }
+}
+
+/** A stack with each layer's PR from its lookup; a failed lookup keeps the PR unknown. */
+function withPRs(stack, layers, results) {
+  const found = new Map(layers.map((b, i) => [b.branch, results[i]?.prs?.[0] ?? null]));
+  return { ...stack, branches: stack.branches.map((b) => ({ ...b, pr: found.get(b.branch) ?? null })) };
 }
 
 export const prStatus = new PRStatusObserver();

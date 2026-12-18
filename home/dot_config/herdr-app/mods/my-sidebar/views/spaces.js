@@ -24,6 +24,7 @@ import {
   writeTextFile,
 } from "herdr";
 import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
+import { stackRows } from "../git/stacks.js";
 import { prTurns, turnLabel, turnText, yourTurn } from "../git/turn.js";
 import { github } from "../git/github.js";
 import { favicons } from "../git/favicons.js";
@@ -59,6 +60,9 @@ const kebab = (name) =>
     .replace(/^-+|-+$/g, "");
 
 const rowHeight = ({ rails }) => (rails.length ? 26 : 28);
+// One stacked PR's line beneath its space (stackLines).
+const STACK_LINE = 20;
+const EMPTY_STACKS = new Map();
 // A row's rails carried on beneath it: a branch becomes a line, an end becomes blank.
 export const carry = (rails) => rails.map((k) => (k === "├" ? "│" : k === "└" ? "" : k));
 const connector = (i, n) => (i === n - 1 ? "└" : "├");
@@ -242,6 +246,7 @@ export class Spaces {
     favicons.want(Object.values(this.git).map((g) => g?.repo), cx);
     // Sends whatever GitHub asks are due, from every mod, as one query.
     github.tick(cx, { reviews: prs && this.settings.review_requests, assigned: prs && this.settings.assigned_issues });
+    this.updateStacks(sp, ps, cx);
     this.publishReady(sp, ps, cx);
     if (this.settings.pull_request_status) this.publishTasks(sp, ps, cx);
     // Closed pinned spaces keep their git read, so their worktrees stay nested beneath them.
@@ -926,7 +931,10 @@ export class Spaces {
     const g = this.git[key];
     // A cached read could hide new uncommitted changes: wait for a fresh one.
     if (!g?.linked || this.stale.has(key)) return null;
-    const prs = this.checkoutStatus(w, ps)?.prs ?? [];
+    // A space looking after a stack is done when every PR it shows is.
+    const stacked = this.stacks().get(w.id);
+    if (stacked?.some((row) => !row.pr)) return null;
+    const prs = stacked ? stacked.map((row) => row.pr) : (this.checkoutStatus(w, ps)?.prs ?? []);
     const reason = prsDone(prs, this.prObserver.viewer);
     if (!reason) return null;
     return {
@@ -1149,6 +1157,91 @@ export class Spaces {
     return this.checkoutStatus(w)?.prs ?? [];
   }
 
+  // Space id -> its stack rows (git/stacks.js), for spaces showing more than their own
+  // PR. Worked out on the timer (updateStacks): rendering only reads it.
+  stacks() {
+    return this.stackMap ?? EMPTY_STACKS;
+  }
+
+  updateStacks(sp, ps, cx) {
+    const input = sp.map((w) => {
+      const status = this.checkoutStatus(w, ps);
+      return { space: w.id, machine: w.machine ?? null, branch: status?.branch ?? null, stack: status?.stack ?? null };
+    });
+    const key = JSON.stringify(input);
+    if (key === this.stackKey) return;
+    this.stackKey = key;
+    this.stackMap = stackRows(input);
+    cx.notify();
+  }
+
+  // Under a space looking after a stack: one line per PR, bottom of the stack first,
+  // a small triangle on the one checked out.
+  stackLines(w, list, t, tree) {
+    return list.map((row) =>
+      h_flex()
+        .id(`space-stack-${w.id}-${row.branch}`)
+        .h(STACK_LINE)
+        .pl(tree ? 44 : 27)
+        .pr(2)
+        .gap(5)
+        .items_center()
+        .text_size(TEXT.caption)
+        .child(
+          div()
+            .w(8)
+            .flex_none()
+            .text_color(t.muted)
+            .when(row.current, (el) => el.tooltip("Checked out").child("\u25b8")),
+        )
+        .child(row.pr ? this.stackPR(w, row, t) : this.stackPending(row, t)),
+    );
+  }
+
+  stackPR(w, row, t) {
+    const { pr } = row;
+    const status = prAppearance(pr, t);
+    const turns = prTurns(pr, this.prObserver.viewer);
+    const who = turnLabel(turns, this.prObserver.viewer);
+    const mine = yourTurn(turns);
+    return h_flex()
+      .flex_1()
+      .min_w(0)
+      .gap(4)
+      .items_center()
+      .tooltip(`${this.prTip(pr, status)}\n${row.branch}${row.current ? " (checked out)" : ""}`)
+      .child(Icon(status.icon).size(12).flex_none().text_color(status.color))
+      .child(div().flex_none().text_color(status.color).child(this.prNumber(w, pr, status)))
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .text_color(row.current ? t.foreground : t.dim)
+          .when(row.current, (el) => el.font_bold())
+          .child(pr.title ?? row.branch),
+      )
+      .when(Boolean(who), (el) =>
+        el.child(
+          div()
+            .flex_none()
+            .text_color(mine ? t.blocked : t.dim)
+            .when(mine, (d) => d.font_bold())
+            .child(who),
+        ),
+      );
+  }
+
+  // A layer whose PR GitHub hasn't answered for yet, or that has none.
+  stackPending(row, t) {
+    return div()
+      .flex_1()
+      .min_w(0)
+      .truncate()
+      .text_color(t.dim)
+      .child(row.number ? `#${row.number} ${row.branch}` : row.branch);
+  }
+
   // Keep ordinary clicks available to the enclosing space row. Modified link
   // presses must stop both mouse events: the row selects on mouse-up, not click.
   isPRLinkClick(event) {
@@ -1191,6 +1284,8 @@ export class Spaces {
   prBadge(w, t, compact = false) {
     const prs = this.checkoutPRs(w);
     if (!prs.length) return null;
+    // Its stack's lines beneath show the PR in full.
+    if (!compact && this.stacks().has(w.id)) return null;
     const badge = h_flex().gap(5).flex_none().items_center();
     // Keep the sidebar width bounded when a branch targets several base repos.
     for (const pr of prs.slice(0, 1)) {
@@ -1258,6 +1353,7 @@ export class Spaces {
     const { w, i, g, rails } = r;
     const status = this.checkoutStatus(w);
     const hasPRLine = Boolean(status?.error);
+    const stacked = this.stacks().get(w.id) ?? [];
     // One row is lit: under the lists view, the focused agent beneath takes it.
     const lit = w.active && !this.quiet?.(w);
     const wrapped = this.wraps(r);
@@ -1265,7 +1361,7 @@ export class Spaces {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .when(!wrapped, (el) => el.h(rowHeight({ rails }) + (hasPRLine ? 22 : 0)))
+      .when(!wrapped, (el) => el.h(rowHeight({ rails }) + (hasPRLine ? 22 : 0) + STACK_LINE * stacked.length))
       .when(wrapped, (el) => el.min_h(rowHeight({ rails })).py(5))
       .flex_none()
       .justify_center()
@@ -1279,6 +1375,7 @@ export class Spaces {
       .on_mouse_down("right", () => this.menu(w))
       .child(wrapped ? this.wrappedTitle(r, t) : this.rowTitle(r, t))
       .when(hasPRLine, (el) => el.child(this.prLine(w, t, rails.length > 0)))
+      .children(this.stackLines(w, stacked, t, rails.length > 0))
       // Open beneath a wrapped name, the line from its chevron (centred at the row's 8px
       // padding plus half its 15px width, where the rows beneath draw their rails) runs
       // down past the extra lines to them.
@@ -1441,7 +1538,7 @@ export class Spaces {
     // The list's padding and scrollbar, the row's padding, and rails drawn outside it.
     const outside = 16 + 10 + 16 + (rails.length && this.under ? 20 * rails.length : 0);
     const room = this.width - outside - this.nameIndent(r);
-    const pr = !isArchiving(w.id) && this.checkoutPRs(w)[0];
+    const pr = !isArchiving(w.id) && !this.stacks().has(w.id) && this.checkoutPRs(w)[0];
     const beside =
       (this.shownBranch(g, w.name) ? SIDE_MIN + 7 : 0) +
       (isArchiving(w.id) ? 80 : 0) +
