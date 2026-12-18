@@ -23,7 +23,8 @@ import {
   readTextFile,
   writeTextFile,
 } from "herdr";
-import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
+import { prStatus, prPlaceKey, prAppearance, checksAppearance } from "../git/pr-status.js";
+import { checksSummary } from "../git/checks.js";
 import { stackRows } from "../git/stacks.js";
 import { prTurns, turnLabel, turnText, yourTurn } from "../git/turn.js";
 import { github } from "../git/github.js";
@@ -1178,9 +1179,13 @@ export class Spaces {
   // Under a space looking after a stack: one line per PR, bottom of the stack first,
   // a small triangle on the one checked out. Merged layers stay, their titles faded,
   // so the lines show how far through the stack it is. Each PR's icon lines up with
-  // the space's name: the triangle and its gap sit in front of it.
+  // the space's name: the triangle and its gap sit in front of it. Every number gets the
+  // widest one's room and a marker's, so the titles after them line up.
   stackLines(r, list, t) {
     const { w } = r;
+    // Digits differ in width in the UI font: size for the widest guess at each.
+    const digits = Math.max(0, ...list.map((row) => String(row.number ?? "").length));
+    const numberWidth = Math.ceil(textWidth(`#${"0".repeat(digits)}`, TEXT.caption));
     return list.map((row) =>
       h_flex()
         .id(`space-stack-${w.id}-${row.branch}`)
@@ -1198,11 +1203,11 @@ export class Spaces {
             .text_color(t.dim)
             .when(row.current, (el) => el.tooltip("Checked out").child("\u25b8")),
         )
-        .child(row.pr ? this.stackPR(w, row, t) : this.stackPending(row, t)),
+        .child(row.pr ? this.stackPR(w, row, t, numberWidth) : this.stackPending(row, t, numberWidth)),
     );
   }
 
-  stackPR(w, row, t) {
+  stackPR(w, row, t, numberWidth) {
     const { pr } = row;
     const status = prAppearance(pr, t);
     const turns = prTurns(pr, this.prObserver.viewer);
@@ -1221,7 +1226,7 @@ export class Spaces {
           .flex_none()
           .text_color(status.color)
           .when(faded, (el) => el.opacity(0.55))
-          .child(this.prNumber(w, pr, status)),
+          .child(this.prNumber(w, pr, status, numberWidth)),
       )
       .child(
         div()
@@ -1245,7 +1250,7 @@ export class Spaces {
 
   // A layer whose PR GitHub hasn't answered for yet, or that has none. One gh stack
   // has marked merged shows the merged icon and number meanwhile, title faded.
-  stackPending(row, t) {
+  stackPending(row, t, numberWidth) {
     const label = (text) => div().flex_1().min_w(0).truncate().text_color(t.dim).child(text);
     if (!row.merged) return label(row.number ? `#${row.number} ${row.branch}` : row.branch);
     const status = prAppearance({ state: "MERGED" }, t);
@@ -1255,7 +1260,16 @@ export class Spaces {
       .gap(4)
       .items_center()
       .child(Icon(status.icon).size(12).flex_none().text_color(status.color).when(!row.current, (el) => el.opacity(0.55)))
-      .child(div().flex_none().text_color(status.color).when(!row.current, (el) => el.opacity(0.55)).child(`#${row.number}`))
+      .child(
+        h_flex()
+          .flex_none()
+          .gap(3)
+          .items_center()
+          .text_color(status.color)
+          .when(!row.current, (el) => el.opacity(0.55))
+          .child(div().w(numberWidth).flex_none().child(`#${row.number}`))
+          .child(this.checksMarker(this.prMarker({ state: "MERGED" }))),
+      )
       .child(label(row.branch).when(!row.current, (el) => el.opacity(0.55)));
   }
 
@@ -1270,10 +1284,14 @@ export class Spaces {
   // The PR's state, and whose move it waits on, for its tooltips.
   prTip(pr, status) {
     const turn = turnText(prTurns(pr, this.prObserver.viewer), this.prObserver.viewer);
-    return `${pr.repository}#${pr.number} · ${status.label}${turn ? `\n${turn}` : ""}\n${pr.title}`;
+    const checks = checksSummary(pr)?.text;
+    return `${pr.repository}#${pr.number} · ${status.label}${checks ? `\n${checks}` : ""}${turn ? `\n${turn}` : ""}\n${pr.title}`;
   }
 
-  prNumber(w, pr, status) {
+  // `numberWidth`, in a stack's lines, gives every number the same room and keeps the
+  // marker's slot when there is none, so the titles after them line up.
+  prNumber(w, pr, status, numberWidth = null) {
+    const checks = this.prMarker(pr);
     const url = pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`;
     const shortcut = window().platform === "macos" ? "Cmd" : "Ctrl";
     return div()
@@ -1295,7 +1313,36 @@ export class Spaces {
         cx.stop_propagation();
         cx.open_url(url);
       })
-      .child(status.ready ? `#${pr.number} ✓` : `#${pr.number}`);
+      .child(
+        h_flex()
+          .gap(3)
+          .items_center()
+          .child(numberWidth ? div().w(numberWidth).flex_none().child(`#${pr.number}`) : `#${pr.number}`)
+          .when(Boolean(checks), (el) => el.child(this.checksMarker(checks)))
+          .when(!checks && Boolean(numberWidth), (el) => el.child(div().size(10).flex_none())),
+      );
+  }
+
+  // What goes beside a PR's number: its checks while open, a purple check once merged
+  // (so a stack's merged lines keep their titles in line with the open ones').
+  prMarker(pr) {
+    const t = theme();
+    if (pr.state === "MERGED") return { icon: "check", color: t.ansi5 };
+    return checksAppearance(checksSummary(pr), t);
+  }
+
+  // Beside a PR's number, its checks: running, failed, queued or passed.
+  // Every marker takes the same 10px slot. The spinner's circle fills its whole box,
+  // where the check and cross use about two thirds of theirs, so it is drawn smaller.
+  checksMarker(checks) {
+    if (!checks.spin) return Icon(checks.icon, 10).text_color(checks.color);
+    return div()
+      .size(10)
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .child(Icon(checks.icon, 8).text_color(checks.color).spin(900));
   }
 
   prBadge(w, t, compact = false) {

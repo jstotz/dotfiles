@@ -6,11 +6,14 @@
 // several points each (it asks for 100 PRs with every check run), which ran the
 // budget out. Keep the page sizes small: the cost grows with them.
 
+import { readCheckCounts } from "./checks.js";
+
 // How many PRs to read per head branch. The newest few are enough: forks' PRs from
 // a same-named branch are dropped afterwards, and a reused branch shows its newest.
 const HEAD_PRS = 10;
 
-// Only the overall check state, not every check run: that list is most of the cost.
+// Only the overall check state and counts per state, not every check run: that list
+// is most of the cost. `contexts(first: 0)` asks for the counts alone.
 const PR_FIELDS = `fragment PR on PullRequest {
   id number title url state isDraft headRefName updatedAt reviewDecision mergeStateStatus
   mergeQueueEntry { state position }
@@ -19,7 +22,10 @@ const PR_FIELDS = `fragment PR on PullRequest {
   author { login }
   latestReviews(first: 20) { nodes { author { login __typename } state submittedAt } }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
-  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
+    state
+    contexts(first: 0) { checkRunCountsByState { state count } statusContextCountsByState { state count } }
+  } } } }
   closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }
 }`;
 
@@ -78,6 +84,8 @@ export function normalizePR(node, repository) {
     latestReviews: node.latestReviews?.nodes ?? [],
     reviewRequests: (node.reviewRequests?.nodes ?? []).map((r) => r.requestedReviewer ?? {}),
     checks: node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
+    // How many checks are in each state (git/checks.js), for the marker beside its number.
+    checkCounts: readCheckCounts(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
     // When the head commit was made (a rebase or amend renews it): the author's last push, near enough.
     committedAt: node.commits?.nodes?.[0]?.commit?.committedDate ?? null,
     commits: undefined,

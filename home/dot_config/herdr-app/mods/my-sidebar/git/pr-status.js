@@ -25,7 +25,7 @@ export function prAppearance(pr, colors) {
   }
   // GitHub's rollup folds timed-out, cancelled and action-required runs into FAILURE.
   const failed = pr.checks === "FAILURE" || pr.checks === "ERROR";
-  const open = (color, label, ready = false) => ({ icon: "pull-request", color, label, ready });
+  const open = (color, label) => ({ icon: "pull-request", color, label });
   if (pr.mergeStateStatus === "DIRTY") return open(colors.ansi1, "Conflicts");
   if (failed) return open(colors.ansi1, "Checks failed");
   if (pr.reviewDecision === "CHANGES_REQUESTED") return open(colors.ansi3, "Changes requested");
@@ -33,8 +33,24 @@ export function prAppearance(pr, colors) {
   if (pr.autoMergeRequest) return { icon: "merge-queue", color: amber, label: "Auto-merge enabled" };
   // CLEAN is GitHub's own "mergeable now": an empty decision means no review is required.
   if (pr.mergeStateStatus === "CLEAN" && (pr.reviewDecision === "APPROVED" || !pr.reviewDecision))
-    return open(colors.ansi2, "Ready to merge", true);
+    return open(colors.ansi2, "Ready to merge");
   return open(colors.ansi2, "Open");
+}
+
+/**
+ * The marker beside a PR's number for its checks (git/checks.js): its own colour,
+ * apart from the PR's, so a draft's checks read the same as anyone's. Null: none.
+ */
+export function checksAppearance(summary, colors) {
+  if (!summary) return null;
+  const amber = colors.is_dark === false ? "#9a6700" : "#d29922";
+  const look = {
+    running: { icon: "spinner", color: amber, spin: true },
+    queued: { icon: "clock", color: colors.dim },
+    failed: { icon: "x", color: colors.ansi1 },
+    passed: { icon: "check", color: colors.ansi2 },
+  }[summary.state];
+  return look ? { ...look, label: summary.text } : null;
 }
 
 /** Only github.com remotes are supported. Never pass an arbitrary remote URL to gh. */
