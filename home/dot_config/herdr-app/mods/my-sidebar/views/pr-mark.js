@@ -81,10 +81,11 @@ export function PRMark(pr, t, { numberWidth = null, faded = false, viewer = null
     );
 }
 
-/** A PR's tooltip: where it is, its state and checks, whose move it waits on, its title. */
+/** A PR's tooltip: its number and title, then its repository and state, checks, and whose move it waits on. */
 export function prTooltip(pr, t, viewer) {
   const status = prAppearance(pr, t, viewer);
   const checks = checksSummary(pr)?.text;
   const turn = turnText(prTurns(pr, viewer), viewer);
-  return [`${pr.repository}#${pr.number} · ${status.label}`, checks, turn, pr.title].filter(Boolean).join("\n");
+  const head = pr.title ? `#${pr.number} ${pr.title}` : `#${pr.number}`;
+  return [head, `${pr.repository} · ${status.label}`, checks, turn].filter(Boolean).join("\n");
 }
