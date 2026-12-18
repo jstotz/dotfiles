@@ -11,7 +11,8 @@ const { prAppearance } = await import('../home/dot_config/herdr-app/mods/my-side
 const colors = { ansi1: 'red', ansi2: 'green', ansi3: 'yellow', ansi5: 'purple', dim: 'dim', is_dark: true };
 const open = (over: Record<string, unknown>) => ({ state: 'OPEN', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', ...over });
 
-test('a queued PR is amber with the merge-queue icon and its place in line', () => {
+test('a queued PR takes the working colour, else amber, with the merge-queue icon and its place in line', () => {
+  expect(prAppearance(open({ mergeQueueEntry: { state: 'QUEUED' } }), { ...colors, working: 'busy' }).color).toBe('busy');
   expect(prAppearance(open({ mergeQueueEntry: { state: 'QUEUED', position: 3 } }), colors)).toEqual({
     icon: 'merge-queue', color: '#d29922', label: 'Queued to merge (#3)',
   });

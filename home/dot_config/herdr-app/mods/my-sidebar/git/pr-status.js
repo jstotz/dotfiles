@@ -10,19 +10,23 @@ export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
 
 /** Terminal PR states win over draft/CI flags left over from when it was open. */
+// "Waiting on something else" (queued, auto-merge, checks running): the theme's working
+// colour, the agents' spinner's, else GitHub's own amber ("attention").
+const busyColor = (colors) => colors.working ?? (colors.is_dark === false ? "#9a6700" : "#d29922");
+
 export function prAppearance(pr, colors) {
   if (pr.state === "MERGED") return { icon: "merged", color: colors.ansi5, label: "Merged" };
   if (pr.state === "CLOSED") return { icon: "closed", color: colors.ansi1, label: "Closed" };
   if (pr.isDraft) return { icon: "draft", color: colors.dim, label: "Draft" };
-  // In the merge queue: GitHub's own amber ("attention"), whatever its checks say.
+  // In the merge queue: the busy colour, whatever its checks say.
   // A queue entry that turns UNMERGEABLE is about to be dropped, so it shows red.
   const queue = pr.mergeQueueEntry;
-  const amber = colors.is_dark === false ? "#9a6700" : "#d29922";
+  const busy = busyColor(colors);
   if (queue) {
     const at = queue.position ? ` (#${queue.position})` : "";
     if (queue.state === "UNMERGEABLE")
       return { icon: "merge-queue", color: colors.ansi1, label: "Failing in merge queue" };
-    return { icon: "merge-queue", color: amber, label: `Queued to merge${at}` };
+    return { icon: "merge-queue", color: busy, label: `Queued to merge${at}` };
   }
   // Failed checks, a cancelled run aside (git/checks.js).
   const { failed } = checksStatus(pr);
@@ -31,7 +35,7 @@ export function prAppearance(pr, colors) {
   if (failed) return open(colors.ansi1, "Checks failed");
   if (pr.reviewDecision === "CHANGES_REQUESTED") return open(colors.ansi3, "Changes requested");
   // Auto-merge looks like the queue: GitHub merges it once nothing above blocks it.
-  if (pr.autoMergeRequest) return { icon: "merge-queue", color: amber, label: "Auto-merge enabled" };
+  if (pr.autoMergeRequest) return { icon: "merge-queue", color: busy, label: "Auto-merge enabled" };
   // CLEAN is GitHub's own "mergeable now": an empty decision means no review is required.
   if (pr.mergeStateStatus === "CLEAN" && (pr.reviewDecision === "APPROVED" || !pr.reviewDecision))
     return open(colors.ansi2, "Ready to merge");
@@ -44,10 +48,8 @@ export function prAppearance(pr, colors) {
  */
 export function checksAppearance(summary, colors) {
   if (!summary) return null;
-  const amber = colors.is_dark === false ? "#9a6700" : "#d29922";
   const look = {
-    // The agents' working colour, so the two busy marks beside each other match.
-    running: { icon: "dot", color: colors.working ?? amber },
+    running: { icon: "dot", color: busyColor(colors) },
     queued: { icon: "clock", color: colors.dim },
     failed: { icon: "x", color: colors.ansi1 },
     passed: { icon: "check", color: colors.ansi2 },
