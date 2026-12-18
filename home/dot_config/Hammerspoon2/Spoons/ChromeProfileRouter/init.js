@@ -10,6 +10,11 @@
  * Profiles are Chrome's folder names for them (the end of "Profile Path" on `chrome://version`),
  * such as `"Default"` or `"Profile 1"`, since that's what Chrome's `--profile-directory` takes.
  *
+ * Links go straight to the running Chrome over its `SingletonSocket`, the way a second Chrome
+ * process would hand them over, so no new process starts. Starting one can take seconds while
+ * macOS re-checks Chrome's framework. When that handoff fails, as when Chrome isn't running, the
+ * link is opened by starting Chrome with `open -na` instead.
+ *
  * @example
  * hs.spoons.use("ChromeProfileRouter", {
  *     config: {
@@ -22,6 +27,10 @@
  *     start: true,
  * })
  */
+
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+// How long to wait for Chrome to acknowledge a handoff before launching instead.
+const HANDOFF_TIMEOUT_SECONDS = 2
 
 let started = false
 
@@ -61,17 +70,7 @@ function profileFor(url) {
  */
 function open(url) {
     const profile = profileFor(url)
-    // open -n starts a second Chrome process, which hands the link to the running Chrome in
-    // that profile and exits.
-    hs.task
-        .create(
-            "/usr/bin/open",
-            ["-na", "Google Chrome", "--args", `--profile-directory=${profile}`, url],
-            (exitCode, reason, error) => {
-                if (exitCode !== 0) console.error(`[ChromeProfileRouter] opening ${url} failed: ${reason} ${error ?? ""}`)
-            },
-        )
-        .start()
+    handOff(url, profile, () => launch(url, profile))
     return spoon
 }
 
@@ -117,4 +116,50 @@ function underGitHubOwner({ host, path }, owners = []) {
     const [first, second] = path.split("/").filter(Boolean).map((s) => s.toLowerCase())
     const wanted = owners.map((o) => o.toLowerCase())
     return wanted.includes(first) || (first === "orgs" && wanted.includes(second))
+}
+
+// Sends the link to the running Chrome over its SingletonSocket, in the message a second Chrome
+// process sends (chrome/browser/process_singleton_posix.cc): "START", the current folder, then
+// the command line, separated by NULs. Chrome replies "ACK" once it has taken the link, or
+// "SHUTDOWN" if it's quitting. Anything but "ACK" calls fallback, once.
+function handOff(url, profile, fallback) {
+    const path = `${hs.fs.homeDirectory()}/Library/Application Support/Google/Chrome/SingletonSocket`
+    const message = ["START", "/", CHROME, `--profile-directory=${profile}`, url].join("\0")
+    let done = false
+    const finish = (socket, handedOff, why) => {
+        if (done) return
+        done = true
+        timer.stop()
+        if (socket.isConnected) socket.disconnect()
+        if (!handedOff) {
+            console.log(`[ChromeProfileRouter] handoff failed (${why}), launching Chrome`)
+            fallback()
+        }
+    }
+    const socket = hs.socket.create()
+    const timer = hs.timer.doAfter(HANDOFF_TIMEOUT_SECONDS, () => finish(socket, false, "no reply"))
+    socket
+        .setCallback((event, s, data) => {
+            if (event === "connected") s.write(message).readAvailable()
+            else if (event === "data") {
+                const reply = hs.socket.decodeText(data, true)
+                finish(s, reply === "ACK", `Chrome replied ${reply}`)
+            } else if (event === "error") finish(s, false, data)
+            else if (event === "disconnected") finish(s, false, "disconnected")
+        })
+        .connectUnix(path)
+}
+
+// Starts a second Chrome process with the profile, which hands the link to the running Chrome
+// or, if none is running, starts Chrome.
+function launch(url, profile) {
+    hs.task
+        .create(
+            "/usr/bin/open",
+            ["-na", "Google Chrome", "--args", `--profile-directory=${profile}`, url],
+            (exitCode, reason, error) => {
+                if (exitCode !== 0) console.error(`[ChromeProfileRouter] opening ${url} failed: ${reason} ${error ?? ""}`)
+            },
+        )
+        .start()
 }
