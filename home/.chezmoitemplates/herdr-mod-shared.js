@@ -59,12 +59,13 @@ export function tabLabel(tab, lead = tabLead(tab)) {
 // The PRs my-sidebar found for a space's checkout, from its cache in shared
 // "gh.prs" (my-sidebar/git/pr-status.js), keyed by [machine, folder]. The folder
 // is where the space's first terminal is, as my-sidebar's spaceFolder() picks it.
-// A cached entry for another branch than the one checked out there is stale.
+// A cached entry for another branch than the one checked out there is stale. A PR
+// closed without merging is left out, as the sidebar leaves it out.
 export function spacePRs(space, all = panes()) {
   const tabs = new Set((space.tabs ?? []).map((tab) => tab.id));
   const folder = all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
   const entry = shared("gh.prs")?.data?.[JSON.stringify([space.machine ?? null, folder])];
   const branch = all.find((p) => tabs.has(p.tab) && p.cwd === folder)?.branch;
   if (!Array.isArray(entry?.prs) || (branch && entry.branch !== branch)) return [];
-  return entry.prs.filter((pr) => pr?.number);
+  return entry.prs.filter((pr) => pr?.number && pr.state !== "CLOSED");
 }
