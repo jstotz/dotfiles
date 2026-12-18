@@ -1176,14 +1176,13 @@ export class Spaces {
   }
 
   // Under a space looking after a stack: one line per PR, bottom of the stack first,
-  // a small triangle on the one checked out. Merged layers stay, faded, so the lines
-  // show how far through the stack it is.
+  // a small triangle on the one checked out. Merged layers stay, their titles faded,
+  // so the lines show how far through the stack it is.
   stackLines(w, list, t, tree) {
     return list.map((row) =>
       h_flex()
         .id(`space-stack-${w.id}-${row.branch}`)
         .h(STACK_LINE)
-        .when(row.merged && !row.current, (el) => el.opacity(0.55))
         .pl(tree ? 44 : 27)
         .pr(2)
         .gap(5)
@@ -1221,6 +1220,7 @@ export class Spaces {
           .min_w(0)
           .truncate()
           .text_color(t.dim)
+          .when(row.merged && !row.current, (el) => el.opacity(0.55))
           .child(pr.title ?? row.branch),
       )
       .when(Boolean(who), (el) =>
@@ -1235,15 +1235,10 @@ export class Spaces {
   }
 
   // A layer whose PR GitHub hasn't answered for yet, or that has none. One gh stack
-  // has marked merged shows the merged icon meanwhile.
+  // has marked merged shows the merged icon and number meanwhile, title faded.
   stackPending(row, t) {
-    const label = div()
-      .flex_1()
-      .min_w(0)
-      .truncate()
-      .text_color(t.dim)
-      .child(row.number ? `#${row.number} ${row.branch}` : row.branch);
-    if (!row.merged) return label;
+    const label = (text) => div().flex_1().min_w(0).truncate().text_color(t.dim).child(text);
+    if (!row.merged) return label(row.number ? `#${row.number} ${row.branch}` : row.branch);
     const status = prAppearance({ state: "MERGED" }, t);
     return h_flex()
       .flex_1()
@@ -1251,7 +1246,8 @@ export class Spaces {
       .gap(4)
       .items_center()
       .child(Icon(status.icon).size(12).flex_none().text_color(status.color))
-      .child(label);
+      .child(div().flex_none().text_color(status.color).child(`#${row.number}`))
+      .child(label(row.branch).when(!row.current, (el) => el.opacity(0.55)));
   }
 
   // Keep ordinary clicks available to the enclosing space row. Modified link
