@@ -1,0 +1,33 @@
+import { expect, mock, test } from 'bun:test';
+
+// pr-status.js imports Herdr's runtime; prAppearance itself needs none of it.
+const unused = () => {};
+mock.module('herdr', () => Object.fromEntries(
+  ['exec', 'shared', 'setShared', 'spaces', 'panes', 'run', 'hc', 'notify', 'appHome', 'checking', 'readTextFile', 'writeTextFile', 'watchFolder']
+    .map((name) => [name, unused]),
+));
+const { prAppearance } = await import('../home/dot_config/herdr-app/mods/my-sidebar/git/pr-status.js');
+
+const colors = { ansi1: 'red', ansi2: 'green', ansi3: 'yellow', ansi5: 'purple', dim: 'dim', is_dark: true };
+const open = (over: Record<string, unknown>) => ({ state: 'OPEN', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', ...over });
+
+test('a queued PR is amber with the merge-queue icon and its place in line', () => {
+  expect(prAppearance(open({ mergeQueueEntry: { state: 'QUEUED', position: 3 } }), colors)).toEqual({
+    icon: 'merge-queue', color: '#d29922', label: 'Queued to merge (#3)',
+  });
+  expect(prAppearance(open({ mergeQueueEntry: { state: 'AWAITING_CHECKS' } }), { ...colors, is_dark: false }).color).toBe('#9a6700');
+  expect(prAppearance(open({ mergeQueueEntry: { state: 'UNMERGEABLE' } }), colors)).toMatchObject({ icon: 'merge-queue', color: 'red' });
+});
+
+test('merged beats a leftover queue entry; no entry is the usual open state', () => {
+  expect(prAppearance(open({ state: 'MERGED', mergeQueueEntry: { state: 'MERGEABLE' } }), colors).icon).toBe('merged');
+  expect(prAppearance(open({}), colors)).toMatchObject({ icon: 'pull-request', label: 'Ready to merge' });
+});
+
+test('auto-merge shows like the queue, unless conflicts or failing checks block it', () => {
+  const auto = { autoMergeRequest: { enabledAt: '2026-12-18' }, mergeStateStatus: 'BLOCKED', checks: 'PENDING' };
+  expect(prAppearance(open(auto), colors)).toEqual({ icon: 'merge-queue', color: '#d29922', label: 'Auto-merge enabled' });
+  expect(prAppearance(open({ ...auto, checks: 'FAILURE' }), colors).label).toBe('Checks failed');
+  expect(prAppearance(open({ ...auto, mergeStateStatus: 'DIRTY' }), colors).label).toBe('Conflicts');
+  expect(prAppearance(open({ ...auto, mergeQueueEntry: { state: 'QUEUED', position: 1 } }), colors).label).toBe('Queued to merge (#1)');
+});

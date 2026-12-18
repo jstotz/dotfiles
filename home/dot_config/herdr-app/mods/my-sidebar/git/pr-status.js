@@ -13,12 +13,24 @@ export function prAppearance(pr, colors) {
   if (pr.state === "MERGED") return { icon: "merged", color: colors.ansi5, label: "Merged" };
   if (pr.state === "CLOSED") return { icon: "closed", color: colors.ansi1, label: "Closed" };
   if (pr.isDraft) return { icon: "draft", color: colors.dim, label: "Draft" };
+  // In the merge queue: GitHub's own amber ("attention"), whatever its checks say.
+  // A queue entry that turns UNMERGEABLE is about to be dropped, so it shows red.
+  const queue = pr.mergeQueueEntry;
+  const amber = colors.is_dark === false ? "#9a6700" : "#d29922";
+  if (queue) {
+    const at = queue.position ? ` (#${queue.position})` : "";
+    if (queue.state === "UNMERGEABLE")
+      return { icon: "merge-queue", color: colors.ansi1, label: "Failing in merge queue" };
+    return { icon: "merge-queue", color: amber, label: `Queued to merge${at}` };
+  }
   // GitHub's rollup folds timed-out, cancelled and action-required runs into FAILURE.
   const failed = pr.checks === "FAILURE" || pr.checks === "ERROR";
   const open = (color, label, ready = false) => ({ icon: "pull-request", color, label, ready });
   if (pr.mergeStateStatus === "DIRTY") return open(colors.ansi1, "Conflicts");
   if (failed) return open(colors.ansi1, "Checks failed");
   if (pr.reviewDecision === "CHANGES_REQUESTED") return open(colors.ansi3, "Changes requested");
+  // Auto-merge looks like the queue: GitHub merges it once nothing above blocks it.
+  if (pr.autoMergeRequest) return { icon: "merge-queue", color: amber, label: "Auto-merge enabled" };
   // CLEAN is GitHub's own "mergeable now": an empty decision means no review is required.
   if (pr.mergeStateStatus === "CLEAN" && (pr.reviewDecision === "APPROVED" || !pr.reviewDecision))
     return open(colors.ansi2, "Ready to merge", true);

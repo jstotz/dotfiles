@@ -13,6 +13,8 @@ const HEAD_PRS = 10;
 // Only the overall check state, not every check run: that list is most of the cost.
 const PR_FIELDS = `fragment PR on PullRequest {
   id number title url state isDraft headRefName updatedAt reviewDecision mergeStateStatus
+  mergeQueueEntry { state position }
+  autoMergeRequest { enabledAt }
   headRepository { nameWithOwner }
   author { login }
   latestReviews(first: 20) { nodes { author { login __typename } state submittedAt } }

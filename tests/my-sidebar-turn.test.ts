@@ -97,3 +97,18 @@ test('text and label', () => {
   expect(turnLabel([you([], 'Checks running')], 'me')).toBe('');
   expect(turnText([], 'me')).toBe('');
 });
+
+test('a PR in the merge queue waits on the queue, not its author', () => {
+  const queued = pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', mergeQueueEntry: { state: 'QUEUED', position: 2 } });
+  expect(prTurns(queued, 'me')).toEqual([{ on: [], you: false, reason: 'In merge queue' }]);
+  // A queue entry that can't merge is about to be dropped: the author's again.
+  const failing = pr({ checks: 'FAILURE', mergeQueueEntry: { state: 'UNMERGEABLE' } });
+  expect(prTurns(failing, 'me')[0].reason).toBe('Fix failing checks');
+});
+
+test('auto-merge waits on GitHub unless something still blocks it', () => {
+  const auto = { autoMergeRequest: { enabledAt: AFTER } };
+  expect(prTurns(pr({ ...auto, checks: 'PENDING' }), 'me')).toEqual([{ on: [], you: false, reason: 'Auto-merge enabled' }]);
+  expect(prTurns(pr({ ...auto, checks: 'FAILURE' }), 'me')[0].reason).toBe('Fix failing checks');
+  expect(prTurns(pr({ ...auto, mergeStateStatus: 'BEHIND' }), 'me')[0].reason).toBe('Update the branch');
+});

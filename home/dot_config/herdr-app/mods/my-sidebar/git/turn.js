@@ -39,6 +39,9 @@ export function prTurns(pr, me) {
   const unanswered = changes.filter(newer).map((r) => r.author.login);
   const comments = others.filter((r) => r.state === "COMMENTED" && newer(r)).map((r) => r.author.login);
 
+  // Queued to merge: GitHub merges it, unless the queue drops it.
+  if (pr.mergeQueueEntry && pr.mergeQueueEntry.state !== "UNMERGEABLE") return [turn([], "In merge queue")];
+
   // What the author owes, in order of what blocks most.
   let owed = null;
   if (pr.isDraft) owed = "Draft";
@@ -54,6 +57,8 @@ export function prTurns(pr, me) {
 
   if (owed) return [toAuthor(owed), ...(reviewTurn ? [reviewTurn] : [])];
   if (reviewTurn) return [reviewTurn];
+  // GitHub merges it once checks pass, unless the branch must be brought up to date first.
+  if (pr.autoMergeRequest && pr.mergeStateStatus !== "BEHIND") return [turn([], "Auto-merge enabled")];
   if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return [turn([], "Checks running")];
   if (pr.mergeStateStatus === "BEHIND") return [toAuthor("Update the branch")];
   const approved = pr.reviewDecision === "APPROVED" || (!pr.reviewDecision && pr.mergeStateStatus === "CLEAN");
