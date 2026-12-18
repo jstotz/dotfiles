@@ -18,7 +18,7 @@ const busyColor = (colors) => colors.working ?? (colors.is_dark === false ? "#9a
  * A PR's icon, colour and label. The colour says whose move it is, people only: red when
  * it waits on me (`viewer`, my login), yellow on someone else, green on no one, queued or
  * set to auto-merge included. What automation it waits on (checks, the merge queue) is
- * the marker beside its number (pr-mark.js). The tooltip names who and says what's wrong.
+ * the marker beside its number (pr-mark.js). Its hover card names who and says what's wrong.
  * Drafts stay grey either way; merged is purple. The whole colour convention is at the
  * top of views/pr-mark.js. Merged and closed win over draft and
  * check flags left over from when it was open.

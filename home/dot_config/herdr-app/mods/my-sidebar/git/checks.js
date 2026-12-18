@@ -78,6 +78,7 @@ export function checksSummary(pr) {
           ? "passed"
           : null;
   if (!state) return null;
-  const parts = ORDER.filter((s) => tally[s]).map((s) => `${tally[s]} ${WORDS[s]}`);
-  return { state, text: `Checks: ${parts.join(", ")}` };
+  // `counts`: each state with any, in ORDER, for a card that colours them one by one.
+  const counts = ORDER.filter((s) => tally[s]).map((s) => ({ state: s, count: tally[s], word: WORDS[s] }));
+  return { state, text: `Checks: ${counts.map((c) => `${c.count} ${c.word}`).join(", ")}`, counts };
 }

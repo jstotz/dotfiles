@@ -9,7 +9,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, agents, theme, run, window, keys, shared } from "herdr";
 import { spacePRs, spaceStack } from "../shared.js";
-import { PRMark, prTooltip } from "./pr-mark.js";
+import { PRMark, PRHover } from "./pr-mark.js";
 import { GH } from "../git/github.js";
 
 function formatShortcut(keys, mac) {
@@ -97,8 +97,7 @@ export class Status {
       .children(
         rows.map((r) => {
           const url = r.pr.url || `https://github.com/${r.pr.repository}/pull/${r.number}`;
-          const tip = r.pr.title ? prTooltip(r.pr, t, me) : `#${r.number} · Merged`;
-          return h_flex()
+          const chip = h_flex()
             .id(`status-pr-${r.number}`)
             .gap(2)
             .items_center()
@@ -109,9 +108,12 @@ export class Status {
             .cursor_pointer()
             .when(stacked && r.current, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .tooltip(`${tip}${stacked && r.current ? "\n(checked out)" : ""}\n${url}`)
             .on_click((_e, cx) => cx.open_url(url))
             .child(PRMark(r.pr, t, { faded: r.merged && !r.current, viewer: me }));
+          // A layer GitHub hasn't answered for yet has only its number: a plain label.
+          if (!r.pr.title) return chip.tooltip(`#${r.number} · Merged`);
+          const extra = [stacked && r.current ? "Checked out" : ""];
+          return PRHover(`status-pr-card-${r.number}`, chip, r.pr, t, { viewer: me, extra, anchor: "bottom_left" });
         }),
       );
   }

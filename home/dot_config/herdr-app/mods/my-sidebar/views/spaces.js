@@ -24,7 +24,7 @@ import {
   writeTextFile,
 } from "herdr";
 import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
-import { PRMark, prTooltip, MERGED_FADE } from "./pr-mark.js";
+import { PRMark, PRHover, MERGED_FADE, cardAbove } from "./pr-mark.js";
 import { stackRows } from "../git/stacks.js";
 import { github } from "../git/github.js";
 import { favicons } from "../git/favicons.js";
@@ -1199,13 +1199,15 @@ export class Spaces {
   prRow(w, row, t, numberWidth) {
     const { pr } = row;
     const faded = row.merged && !row.current;
+    const viewer = this.prObserver.viewer;
+    const mark = this.prLink(w, pr, PRMark(pr, t, { numberWidth, faded, viewer }));
+    const extra = [`${row.branch}${row.current ? " (checked out)" : ""}`];
     return h_flex()
       .flex_1()
       .min_w(0)
       .gap(4)
       .items_center()
-      .tooltip(`${prTooltip(pr, t, this.prObserver.viewer)}\n${row.branch}${row.current ? " (checked out)" : ""}`)
-      .child(this.prLink(w, pr, PRMark(pr, t, { numberWidth, faded, viewer: this.prObserver.viewer })))
+      .child(PRHover(`space-pr-card-${w.id}-${pr.repository}-${pr.number}`, mark, pr, t, { viewer, extra, anchor: this.cardSide(w) }))
       .child(
         div()
           .flex_1()
@@ -1239,6 +1241,22 @@ export class Spaces {
       : Boolean(event.modifiers?.control || event.modifiers?.platform);
   }
 
+  // Which side a space's PR hover cards open on: above when the pointer, last seen over
+  // the space's row, was too near the window's bottom for one below (cardAbove). The
+  // card itself swallows pointer events, so the row around it watches instead.
+  cardSide(w) {
+    return this.cardsAbove?.has(w.id) ? "bottom_left" : "top_left";
+  }
+
+  watchCardSide(w, y, cx) {
+    this.cardsAbove ??= new Set();
+    const above = cardAbove(y);
+    if (above === this.cardsAbove.has(w.id)) return;
+    if (above) this.cardsAbove.add(w.id);
+    else this.cardsAbove.delete(w.id);
+    cx.notify();
+  }
+
   // A PR's mark as a link: Cmd-click (Ctrl elsewhere) opens it, and a plain click still
   // reaches the space's row.
   prLink(w, pr, mark) {
@@ -1248,7 +1266,7 @@ export class Spaces {
       .id(`space-pr-link-${w.id}-${pr.repository}-${pr.number}`)
       .flex_none()
       .cursor_pointer()
-      .tooltip(`${prTooltip(pr, theme(), this.prObserver.viewer)}\n${url}\n${shortcut}-click to open`)
+      .accessibility_label(`${pr.repository}#${pr.number}, ${shortcut}-click to open`)
       .on_mouse_down("left", (event, cx) => {
         if (!this.isPRLinkClick(event)) return;
         cx.stop_propagation();
@@ -1271,15 +1289,16 @@ export class Spaces {
   compactPR(w, t) {
     const pr = this.shownPRs(w)[0];
     if (!pr) return null;
-    const status = prAppearance(pr, t, this.prObserver.viewer);
-    return h_flex()
+    const viewer = this.prObserver.viewer;
+    const status = prAppearance(pr, t, viewer);
+    const icon = h_flex()
       .id(`space-pr-${w.id}-${pr.repository}-${pr.number}`)
       .gap(3)
       .flex_none()
       .items_center()
       .text_color(status.color)
-      .tooltip(prTooltip(pr, t, this.prObserver.viewer))
       .child(Icon(status.icon).size(13).flex_none());
+    return PRHover(`space-pr-card-${w.id}-${pr.repository}-${pr.number}`, icon, pr, t, { viewer, anchor: this.cardSide(w) });
   }
 
 
@@ -1452,7 +1471,9 @@ export class Spaces {
         this.pressed = i;
         this.over = i;
       })
-      .on_mouse_move((_e, cx) => {
+      // An element keeps one move handler, so this one also picks its PR cards' side.
+      .on_mouse_move((event, cx) => {
+        this.watchCardSide(w, event.position.y, cx);
         const source = spaces()[this.pressed];
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? i : null;
         if (this.pressed !== null && this.over !== over) {
@@ -1685,6 +1706,7 @@ export class Spaces {
       .when(w.active, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .on_click(() => run("space.select", { id: w.id }))
+      .on_mouse_move((event, cx) => this.watchCardSide(w, event.position.y, cx))
       .child(
         div()
           .text_color(w.active ? t.foreground : t.muted)
