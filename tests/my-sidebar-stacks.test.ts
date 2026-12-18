@@ -10,7 +10,7 @@ const file = JSON.stringify({
       id: '2',
       number: 20,
       branches: [
-        { branch: 'a', pullRequest: { number: 17 } },
+        { branch: 'a', pullRequest: { number: 17, merged: true } },
         { branch: 'b', pullRequest: { number: 12 } },
         { branch: 'c', pullRequest: { number: 13 } },
         { branch: 'd' },
@@ -24,10 +24,10 @@ test('finds the stack holding a branch, bottom first', () => {
     id: '2',
     repository: 'acme/app',
     branches: [
-      { branch: 'a', number: 17 },
-      { branch: 'b', number: 12 },
-      { branch: 'c', number: 13 },
-      { branch: 'd', number: null },
+      { branch: 'a', number: 17, merged: true },
+      { branch: 'b', number: 12, merged: false },
+      { branch: 'c', number: 13, merged: false },
+      { branch: 'd', number: null, merged: false },
     ],
   });
 });
@@ -65,8 +65,24 @@ test('unclaimed PRs go to the nearest claimed layer below, else the lowest claim
   expect(shown(stackRows([on('s1', 'b'), on('s2', 'd')]))).toEqual({ s1: ['a', '*b', 'c'] });
 });
 
-test('merged or closed layers no space is on drop out', () => {
-  expect(shown(stackRows([on('s1', 'c', stack({ a: 'MERGED', d: 'CLOSED' }))]))).toEqual({ s1: ['b', '*c'] });
+test('merged layers stay, marked merged, so the stack shows its progress; closed ones drop out', () => {
+  const rows = stackRows([on('s1', 'c', stack({ a: 'MERGED', d: 'CLOSED' }))]);
+  expect(shown(rows)).toEqual({ s1: ['a', 'b', '*c'] });
+  expect(rows.get('s1')!.map((r) => r.merged)).toEqual([true, false, false]);
+});
+
+test('a layer gh stack marked merged shows before GitHub answers for it', () => {
+  const s = stack();
+  s.branches[0] = { branch: 'a', number: 17, merged: true, pr: null } as any;
+  s.branches[1].pr = null as any;
+  const rows = stackRows([on('s1', 'c', s)]);
+  expect(shown(rows)).toEqual({ s1: ['a', '*c', 'd'] });
+  expect(rows.get('s1')![0]).toMatchObject({ merged: true, pr: null });
+});
+
+test('a space whose layers below are all merged still shows them', () => {
+  const s = stack({ a: 'MERGED', b: 'MERGED', c: 'MERGED' });
+  expect(shown(stackRows([on('s1', 'd', s)]))).toEqual({ s1: ['a', 'b', 'c', '*d'] });
 });
 
 test('the checked-out layer shows whatever its state, and an unknown PR shows only when claimed', () => {
