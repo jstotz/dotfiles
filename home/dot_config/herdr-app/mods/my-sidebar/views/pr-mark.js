@@ -9,11 +9,12 @@
 //           conflicts, review, reply), but not for a merge alone, which reads as done.
 //           On the checks marker: the action is a failed check.
 //   yellow  waiting on something. On a number: on someone else (a reviewer, the
-//           author). On the marker: on automation (checks running, or the spinner
-//           while GitHub merges it from the queue or by auto-merge). This is the
-//           theme's working colour, as an agent at work is.
+//           author). On the marker: on automation (a dot while checks run, the
+//           spinner only while it is in the merge queue). This is the theme's
+//           working colour, as an agent at work is.
 //   green   done or nothing pending, on my own PR: ready to merge, or no one's move
-//           (queued or set to auto-merge included). On the marker: checks passed.
+//           (queued or set to auto-merge included). On the marker: checks passed,
+//           or a double check once they have and it is set to auto-merge.
 //   grey    step back: someone else's PR that's no one's move, or a draft, whoever's
 //           move it is (drafts aren't interesting yet).
 //   purple  merged (the theme's magenta), faded on a stack's lower layers.
@@ -32,18 +33,17 @@ import { TEXT, Icon } from "./ui.js";
 export const MERGED_FADE = 0.55;
 
 /**
- * What goes beside a PR's number: its checks while open, a spinner while GitHub is
- * merging it (in the merge queue, or set to auto-merge with its checks passed), a purple
- * check once merged.
+ * What goes beside a PR's number: its checks while open, a spinner while it is in
+ * the merge queue, a green double check while it waits to auto-merge with its
+ * checks passed, a purple check once merged.
  */
 export function prMarker(pr, t) {
   if (pr.state === "MERGED") return { icon: "check", color: t.ansi5 };
-  const spin = { icon: "spinner", color: t.working ?? t.ansi2, spin: true };
   const queue = pr.state === "OPEN" && pr.mergeQueueEntry;
-  if (queue && queue.state !== "UNMERGEABLE") return spin;
+  if (queue && queue.state !== "UNMERGEABLE") return { icon: "spinner", color: t.working ?? t.ansi2, spin: true };
   const checks = checksSummary(pr);
-  // Set to auto-merge with its checks passed: GitHub merges it now, as from the queue.
-  if (pr.state === "OPEN" && pr.autoMergeRequest && checks?.state === "passed") return spin;
+  // Set to auto-merge with its checks passed: a second check, as GitHub merges it itself.
+  if (pr.state === "OPEN" && pr.autoMergeRequest && checks?.state === "passed") return { icon: "check-check", color: t.ansi2 };
   return checksAppearance(checks, t);
 }
 
