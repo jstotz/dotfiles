@@ -1206,14 +1206,21 @@ export class Spaces {
     const turns = prTurns(pr, this.prObserver.viewer);
     const who = turnLabel(turns, this.prObserver.viewer);
     const mine = yourTurn(turns);
+    const faded = row.merged && !row.current;
     return h_flex()
       .flex_1()
       .min_w(0)
       .gap(4)
       .items_center()
       .tooltip(`${this.prTip(pr, status)}\n${row.branch}${row.current ? " (checked out)" : ""}`)
-      .child(Icon(status.icon).size(12).flex_none().text_color(status.color))
-      .child(div().flex_none().text_color(status.color).child(this.prNumber(w, pr, status)))
+      .child(Icon(status.icon).size(12).flex_none().text_color(status.color).when(faded, (el) => el.opacity(0.55)))
+      .child(
+        div()
+          .flex_none()
+          .text_color(status.color)
+          .when(faded, (el) => el.opacity(0.55))
+          .child(this.prNumber(w, pr, status)),
+      )
       .child(
         div()
           .flex_1()
@@ -1245,8 +1252,8 @@ export class Spaces {
       .min_w(0)
       .gap(4)
       .items_center()
-      .child(Icon(status.icon).size(12).flex_none().text_color(status.color))
-      .child(div().flex_none().text_color(status.color).child(`#${row.number}`))
+      .child(Icon(status.icon).size(12).flex_none().text_color(status.color).when(!row.current, (el) => el.opacity(0.55)))
+      .child(div().flex_none().text_color(status.color).when(!row.current, (el) => el.opacity(0.55)).child(`#${row.number}`))
       .child(label(row.branch).when(!row.current, (el) => el.opacity(0.55)));
   }
 
