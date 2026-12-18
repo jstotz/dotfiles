@@ -80,8 +80,8 @@ export class Status {
   }
 
   // The space's PRs, drawn as its sidebar lines draw them (views/pr-mark.js) but without
-  // titles: on a gh stack every layer bottom first, a triangle on the one checked out and
-  // merged layers faded, else the checkout's own PRs. Its colour says whose move it is;
+  // titles: on a gh stack every layer bottom first, the checked-out one on a pill (the
+  // triangle the sidebar's vertical list uses points sideways in a row) and merged layers faded, else the checkout's own PRs. Its colour says whose move it is;
   // a click opens a PR, and its tooltip says the rest.
   pullRequests(space, t) {
     const me = shared(GH.viewer) ?? null;
@@ -92,7 +92,7 @@ export class Status {
       : spacePRs(space).map((pr, i) => ({ pr, number: pr.number, current: i === 0, merged: pr.state === "MERGED" }));
     if (!rows.length) return null;
     return h_flex()
-      .gap(8)
+      .gap(12)
       .items_center()
       .children(
         rows.map((r) => {
@@ -102,14 +102,15 @@ export class Status {
             .id(`status-pr-${r.number}`)
             .gap(2)
             .items_center()
-            .rounded(4)
-            .px(3)
-            .mx(-3)
+            .rounded(5)
+            .px(5)
+            .mx(-5)
+            .py(1)
             .cursor_pointer()
+            .when(stacked && r.current, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
             .tooltip(`${tip}${stacked && r.current ? "\n(checked out)" : ""}\n${url}`)
             .on_click((_e, cx) => cx.open_url(url))
-            .when(stacked && r.current, (el) => el.child(div().text_size(13).text_color(t.dim).child("\u25b8")))
             .child(PRMark(r.pr, t, { faded: r.merged && !r.current, viewer: me }));
         }),
       );
