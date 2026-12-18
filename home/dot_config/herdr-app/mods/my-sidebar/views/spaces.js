@@ -43,7 +43,6 @@ import { runStartRequests } from "../git/start.js";
 import { confirmArchive } from "./space-menu.js";
 import { textWidth, fitsBeside } from "./fit.js";
 
-const USUAL_BRANCHES = new Set(["main", "master"]);
 // The breadcrumb view asks here for a row to be scrolled into view:
 // { at, key, machine, path }, `key` naming the row as rowAt does and `path` the
 // spaces down to it, which unfold first (see revealAsked).
@@ -51,14 +50,6 @@ export const REVEAL_KEY = "my-sidebar.reveal";
 // Each space's breadcrumb trail, by space ID (publishTrails).
 export const TRAILS_KEY = "my-sidebar.trails";
 
-// A name as a branch would spell it: lowercase, apostrophes dropped, and every other
-// run of punctuation or spaces a single hyphen.
-const kebab = (name) =>
-  String(name ?? "")
-    .toLowerCase()
-    .replace(/['’"]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "");
 
 const rowHeight = ({ rails }) => (rails.length ? 26 : 28);
 // One stacked PR's line beneath its space (stackLines).
@@ -134,7 +125,12 @@ const HOME_AVATAR = "mods/my-sidebar/avatars/home.svg";
 // The room a branch keeps beside a name on one line. A name never shrinks: one that
 // wouldn't fit beside this much branch (and the PR) wraps over more lines, and the
 // branch and PR go beneath it. The branch takes what's left, truncated.
-const SIDE_MIN = 48;
+// A folder with its home written as "~": this machine's home here, a usual home
+// folder (/Users/me, /home/me, /root) on another machine.
+function tildePath(folder, machine) {
+  const mine = machine ? /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/.exec(folder)?.[1] : home().replace(/\/+$/, "");
+  return mine && (folder === mine || folder.startsWith(`${mine}/`)) ? `~${folder.slice(mine.length)}` : folder;
+}
 // A wrapped name's lines: the text's line height, and the box its icons sit in so they
 // line up with the first line.
 const NAME_LINE = 18;
@@ -901,26 +897,7 @@ export class Spaces {
 
   // ── Branch and PR descriptions ───────────────────────────────────────────
 
-  // The right end of a name row: the branch unless it's the usual one or repeats the
-  // name, and on the selected space how far it is from its remote.
-  // The branch, quietly beside the name. main, master and the space's own name go without
-  // saying, including the name kebab-cased ("CA: Unknown Senders" on ca-unknown-senders).
-  shownBranch(g, name) {
-    const branch = g?.branch === "(detached)" ? "detached" : (g?.branch ?? "detached");
-    return g && !USUAL_BRANCHES.has(branch) && branch !== name && branch !== kebab(name) ? branch : null;
-  }
-
-  branchName(g, name, t) {
-    const branch = this.shownBranch(g, name);
-    const shown = Boolean(branch);
-    return div()
-      .flex_1()
-      .min_w(0)
-      .truncate()
-      .text_size(TEXT.caption)
-      .text_color(t.dim)
-      .when(shown, (el) => el.tooltip(branch).child(branch));
-  }
+  // The branch lives in the name's tooltip (spaceTip).
 
   // ── Ready to archive ──────────────────────────────────────────────────────
 
@@ -1164,6 +1141,19 @@ export class Spaces {
     return this.stackMap ?? EMPTY_STACKS;
   }
 
+  // The PR lines beneath a space: its stack's, else its own PRs, drawn the same way.
+  prLines(w) {
+    const stacked = this.stacks().get(w.id);
+    if (stacked) return stacked;
+    return this.checkoutPRs(w).map((pr) => ({
+      branch: pr.headRefName ?? "",
+      number: pr.number,
+      pr,
+      current: true,
+      merged: pr.state === "MERGED",
+    }));
+  }
+
   updateStacks(sp, ps, cx) {
     const input = sp.map((w) => {
       const status = this.checkoutStatus(w, ps);
@@ -1188,7 +1178,7 @@ export class Spaces {
     const numberWidth = Math.ceil(textWidth(`#${"0".repeat(digits)}`, TEXT.caption));
     return list.map((row) =>
       h_flex()
-        .id(`space-stack-${w.id}-${row.branch}`)
+        .id(`space-stack-${w.id}-${row.pr?.repository ?? ""}-${row.number ?? row.branch}`)
         .h(STACK_LINE)
         .pl(Math.max(0, this.nameIndent(r) - 10 - 5))
         .pr(2)
@@ -1201,7 +1191,7 @@ export class Spaces {
             .flex_none()
             .text_size(15)
             .text_color(t.dim)
-            .when(row.current, (el) => el.tooltip("Checked out").child("\u25b8")),
+            .when(row.current && list.length > 1, (el) => el.tooltip("Checked out").child("\u25b8")),
         )
         .child(row.pr ? this.stackPR(w, row, t, numberWidth) : this.stackPending(row, t, numberWidth)),
     );
@@ -1341,8 +1331,8 @@ export class Spaces {
   prBadge(w, t, compact = false) {
     const prs = this.checkoutPRs(w);
     if (!prs.length) return null;
-    // Its stack's lines beneath show the PR in full.
-    if (!compact && this.stacks().has(w.id)) return null;
+    // The PR lines beneath the space (prLines) show its PRs in full; only compact rows badge them.
+    if (!compact && this.prLines(w).length) return null;
     const badge = h_flex().gap(5).flex_none().items_center();
     // Keep the sidebar width bounded when a branch targets several base repos.
     for (const pr of prs.slice(0, 1)) {
@@ -1410,7 +1400,7 @@ export class Spaces {
     const { w, i, g, rails } = r;
     const status = this.checkoutStatus(w);
     const hasPRLine = Boolean(status?.error);
-    const stacked = this.stacks().get(w.id) ?? [];
+    const stacked = this.prLines(w);
     // One row is lit: under the lists view, the focused agent beneath takes it.
     const lit = w.active && !this.quiet?.(w);
     const wrapped = this.wraps(r);
@@ -1596,9 +1586,8 @@ export class Spaces {
     // The list's padding and scrollbar, the row's padding, and rails drawn outside it.
     const outside = 16 + 10 + 16 + (rails.length && this.under ? 20 * rails.length : 0);
     const room = this.width - outside - this.nameIndent(r);
-    const pr = !isArchiving(w.id) && !this.stacks().has(w.id) && this.checkoutPRs(w)[0];
+    const pr = !isArchiving(w.id) && !this.prLines(w).length && this.checkoutPRs(w)[0];
     const beside =
-      (this.shownBranch(g, w.name) ? SIDE_MIN + 7 : 0) +
       (isArchiving(w.id) ? 80 : 0) +
       (pr ? 13 + 3 + textWidth(`#${pr.number} ✓`, TEXT.caption) + 7 : 0) +
       (this.trailing?.(w)?.length ? 17 : 0) +
@@ -1608,11 +1597,10 @@ export class Spaces {
   }
 
   // A long name in full over as many lines as it takes, with the folded status at its
-  // right; the branch, PR and ahead/behind beneath it, lined up with the name.
+  // right; ahead/behind and other badges beneath it, lined up with the name.
   wrappedTitle(r, t) {
     const { w, g, rails, worktree } = r;
     const trailing = this.trailing?.(w) ?? [];
-    const branch = this.shownBranch(g, w.name);
     const tail = this.gitTail(g, w.active, t, w, false);
     return v_flex()
       .w_full()
@@ -1640,11 +1628,13 @@ export class Spaces {
           )
           .child(
             div()
+              .id(`space-name-${w.id}`)
               .flex_1()
               .min_w(0)
               .whitespace_normal()
               .line_height(`${NAME_LINE}px`)
               .text_color(t.foreground)
+              .tooltip(this.spaceTip(w, g))
               .child(this.spaceName(w, t, true)),
           )
           .when(trailing.length > 0, (el) =>
@@ -1658,7 +1648,7 @@ export class Spaces {
           .gap(7)
           .items_center()
           .pl(this.nameIndent(r))
-          .child(this.branchName(g, w.name, t))
+          .child(div().flex_1().min_w(0))
           .child(tail),
       );
   }
@@ -1675,9 +1665,17 @@ export class Spaces {
       .children(this.leading?.(w) ?? [])
       .when(worktree, (el) => el.child(Icon("branch", 13).text_color(t.dim)))
       .when(!worktree, (el) => el.child(this.avatar(w, t)))
-      // Whole: a name that wouldn't fit beside the branch's minimum wraps instead (wraps).
-      .child(div().flex_none().text_color(t.foreground).child(this.spaceName(w, t, false)))
-      .child(this.branchName(g, w.name, t))
+      // Whole: a name that wouldn't fit beside what shares its line wraps instead (wraps).
+      // Its branch, folder and the like are in its tooltip (spaceTip).
+      .child(
+        div()
+          .id(`space-name-${w.id}`)
+          .flex_none()
+          .text_color(t.foreground)
+          .tooltip(this.spaceTip(w, g))
+          .child(this.spaceName(w, t, false)),
+      )
+      .child(div().flex_1().min_w(0))
       .child(this.gitTail(g, w.active, t, w));
   }
 
@@ -1744,6 +1742,26 @@ export class Spaces {
   }
 
   // A local space in my home folder: where scratch spaces gather.
+  // Hovering a space's name: where it is and what its checkout is doing, one fact a line.
+  spaceTip(w, g) {
+    const [machine, folder] = JSON.parse(checkoutKey(w, this.panes()));
+    const lines = [];
+    if (folder) lines.push(tildePath(folder, machine));
+    if (machine) lines.push(`On ${machine}`);
+    if (g) {
+      lines.push(g.linked ? `${g.name} · worktree` : g.name);
+      const branch = g.branch === "(detached)" || !g.branch ? "detached HEAD" : g.branch;
+      const sync = [g.ahead ? `${g.ahead} ahead` : "", g.behind ? `${g.behind} behind` : ""].filter(Boolean).join(", ");
+      lines.push(`Branch: ${branch}${sync ? ` (${sync})` : ""}`);
+      if (g.dirty) lines.push(`${g.dirty} uncommitted ${g.dirty === 1 ? "change" : "changes"}`);
+    }
+    const key = checkoutKey(w, this.panes());
+    const prs = this.prObserver.entries.get(key)?.prs ?? [];
+    const issues = [...new Set([...(this.prObserver.issues.get(key) ?? []), ...prs.flatMap((pr) => pr.closes ?? [])])];
+    if (issues.length) lines.push(`Issues: ${issues.join(", ")}`);
+    return lines.join("\n") || w.name;
+  }
+
   isHomeSpace(w) {
     if (w.machine) return false;
     const folder = spaceFolder(w, this.panes())?.replace(/\/+$/, "");
