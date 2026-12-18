@@ -46,7 +46,8 @@ export function checksAppearance(summary, colors) {
   if (!summary) return null;
   const amber = colors.is_dark === false ? "#9a6700" : "#d29922";
   const look = {
-    running: { icon: "spinner", color: amber, spin: true },
+    // The agents' working colour, so the two busy marks beside each other match.
+    running: { icon: "dot", color: colors.working ?? amber },
     queued: { icon: "clock", color: colors.dim },
     failed: { icon: "x", color: colors.ansi1 },
     passed: { icon: "check", color: colors.ansi2 },

@@ -1332,17 +1332,10 @@ export class Spaces {
   }
 
   // Beside a PR's number, its checks: running, failed, queued or passed.
-  // Every marker takes the same 10px slot. The spinner's circle fills its whole box,
-  // where the check and cross use about two thirds of theirs, so it is drawn smaller.
+  // Every marker takes the same 10px slot. Running checks show a still dot, as GitHub
+  // does: a spinner on every busy PR drew the eye too much.
   checksMarker(checks) {
-    if (!checks.spin) return Icon(checks.icon, 10).text_color(checks.color);
-    return div()
-      .size(10)
-      .flex_none()
-      .flex()
-      .items_center()
-      .justify_center()
-      .child(Icon(checks.icon, 8).text_color(checks.color).spin(900));
+    return Icon(checks.icon, 10).text_color(checks.color);
   }
 
   prBadge(w, t, compact = false) {
