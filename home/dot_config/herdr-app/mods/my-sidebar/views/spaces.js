@@ -1189,9 +1189,10 @@ export class Spaces {
         .text_size(TEXT.caption)
         .child(
           div()
-            .w(8)
+            .w(10)
             .flex_none()
-            .text_color(t.muted)
+            .text_size(15)
+            .text_color(t.dim)
             .when(row.current, (el) => el.tooltip("Checked out").child("\u25b8")),
         )
         .child(row.pr ? this.stackPR(w, row, t) : this.stackPending(row, t)),
