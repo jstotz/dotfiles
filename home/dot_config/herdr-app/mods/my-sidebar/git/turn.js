@@ -82,11 +82,3 @@ export function turnText(turns, me) {
 /** Whether any turn is mine. */
 export const yourTurn = (turns) => turns.some((t) => t.you);
 
-/** The badge's short form: "you" when any turn is mine, else the first turn's "@alice" or "@alice +2", or "" while checks run. */
-export function turnLabel(turns, me, max = 12) {
-  if (yourTurn(turns)) return "you";
-  const on = turns.find((t) => t.on.length)?.on;
-  if (!on) return "";
-  const first = on[0].length > max ? `${on[0].slice(0, max - 1)}…` : on[0];
-  return on.length > 1 ? `@${first} +${on.length - 1}` : `@${first}`;
-}

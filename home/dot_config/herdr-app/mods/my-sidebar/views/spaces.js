@@ -23,10 +23,9 @@ import {
   readTextFile,
   writeTextFile,
 } from "herdr";
-import { prStatus, prPlaceKey, prAppearance, checksAppearance } from "../git/pr-status.js";
-import { checksSummary } from "../git/checks.js";
+import { prStatus, prPlaceKey, prAppearance } from "../git/pr-status.js";
+import { PRMark, prTooltip, MERGED_FADE } from "./pr-mark.js";
 import { stackRows } from "../git/stacks.js";
-import { prTurns, turnLabel, turnText, yourTurn } from "../git/turn.js";
 import { github } from "../git/github.js";
 import { favicons } from "../git/favicons.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
@@ -1199,42 +1198,22 @@ export class Spaces {
 
   prRow(w, row, t, numberWidth) {
     const { pr } = row;
-    const status = prAppearance(pr, t);
-    const turns = prTurns(pr, this.prObserver.viewer);
-    const who = turnLabel(turns, this.prObserver.viewer);
-    const mine = yourTurn(turns);
     const faded = row.merged && !row.current;
     return h_flex()
       .flex_1()
       .min_w(0)
       .gap(4)
       .items_center()
-      .tooltip(`${this.prTip(pr, status)}\n${row.branch}${row.current ? " (checked out)" : ""}`)
-      .child(Icon(status.icon).size(12).flex_none().text_color(status.color).when(faded, (el) => el.opacity(0.55)))
-      .child(
-        div()
-          .flex_none()
-          .text_color(status.color)
-          .when(faded, (el) => el.opacity(0.55))
-          .child(this.prNumber(w, pr, status, numberWidth)),
-      )
+      .tooltip(`${prTooltip(pr, t, this.prObserver.viewer)}\n${row.branch}${row.current ? " (checked out)" : ""}`)
+      .child(this.prLink(w, pr, PRMark(pr, t, { numberWidth, faded, viewer: this.prObserver.viewer })))
       .child(
         div()
           .flex_1()
           .min_w(0)
           .truncate()
           .text_color(t.dim)
-          .when(row.merged && !row.current, (el) => el.opacity(0.55))
+          .when(faded, (el) => el.opacity(MERGED_FADE))
           .child(pr.title ?? row.branch),
-      )
-      .when(Boolean(who), (el) =>
-        el.child(
-          div()
-            .flex_none()
-            .text_color(mine ? t.blocked : t.dim)
-            .when(mine, (d) => d.font_bold())
-            .child(who),
-        ),
       );
   }
 
@@ -1243,24 +1222,13 @@ export class Spaces {
   prRowPending(row, t, numberWidth) {
     const label = (text) => div().flex_1().min_w(0).truncate().text_color(t.dim).child(text);
     if (!row.merged) return label(row.number ? `#${row.number} ${row.branch}` : row.branch);
-    const status = prAppearance({ state: "MERGED" }, t);
     return h_flex()
       .flex_1()
       .min_w(0)
       .gap(4)
       .items_center()
-      .child(Icon(status.icon).size(12).flex_none().text_color(status.color).when(!row.current, (el) => el.opacity(0.55)))
-      .child(
-        h_flex()
-          .flex_none()
-          .gap(3)
-          .items_center()
-          .text_color(status.color)
-          .when(!row.current, (el) => el.opacity(0.55))
-          .child(div().w(numberWidth).flex_none().child(`#${row.number}`))
-          .child(this.checksMarker(this.prMarker({ state: "MERGED" }))),
-      )
-      .child(label(row.branch).when(!row.current, (el) => el.opacity(0.55)));
+      .child(PRMark({ state: "MERGED", number: row.number }, t, { numberWidth, faded: !row.current }))
+      .child(label(row.branch).when(!row.current, (el) => el.opacity(MERGED_FADE)));
   }
 
   // Keep ordinary clicks available to the enclosing space row. Modified link
@@ -1271,24 +1239,16 @@ export class Spaces {
       : Boolean(event.modifiers?.control || event.modifiers?.platform);
   }
 
-  // The PR's state, and whose move it waits on, for its tooltips.
-  prTip(pr, status) {
-    const turn = turnText(prTurns(pr, this.prObserver.viewer), this.prObserver.viewer);
-    const checks = checksSummary(pr)?.text;
-    return `${pr.repository}#${pr.number} · ${status.label}${checks ? `\n${checks}` : ""}${turn ? `\n${turn}` : ""}\n${pr.title}`;
-  }
-
-  // `numberWidth` gives every number on a space's lines the same room, and the marker's
-  // slot stays when there is none, so the titles after them line up.
-  prNumber(w, pr, status, numberWidth) {
-    const checks = this.prMarker(pr);
+  // A PR's mark as a link: Cmd-click (Ctrl elsewhere) opens it, and a plain click still
+  // reaches the space's row.
+  prLink(w, pr, mark) {
     const url = pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`;
     const shortcut = window().platform === "macos" ? "Cmd" : "Ctrl";
     return div()
       .id(`space-pr-link-${w.id}-${pr.repository}-${pr.number}`)
-      .text_size(TEXT.caption)
+      .flex_none()
       .cursor_pointer()
-      .tooltip(`${this.prTip(pr, status)}\n${url}\n${shortcut}-click to open`)
+      .tooltip(`${prTooltip(pr, theme(), this.prObserver.viewer)}\n${url}\n${shortcut}-click to open`)
       .on_mouse_down("left", (event, cx) => {
         if (!this.isPRLinkClick(event)) return;
         cx.stop_propagation();
@@ -1303,46 +1263,23 @@ export class Spaces {
         cx.stop_propagation();
         cx.open_url(url);
       })
-      .child(
-        h_flex()
-          .gap(3)
-          .items_center()
-          .child(div().w(numberWidth).flex_none().child(`#${pr.number}`))
-          .child(checks ? this.checksMarker(checks) : div().size(10).flex_none()),
-      );
+      .child(mark);
   }
 
-  // What goes beside a PR's number: its checks while open, a purple check once merged
-  // (so a stack's merged lines keep their titles in line with the open ones').
-  prMarker(pr) {
-    const t = theme();
-    if (pr.state === "MERGED") return { icon: "check", color: t.ansi5 };
-    return checksAppearance(checksSummary(pr), t);
-  }
-
-  // Beside a PR's number, its checks: running, failed, queued or passed.
-  // Every marker takes the same 10px slot. Running checks show a still dot, as GitHub
-  // does: a spinner on every busy PR drew the eye too much.
-  checksMarker(checks) {
-    return Icon(checks.icon, 10).text_color(checks.color);
-  }
-
-  // On the compact rail, in place of the space's status: its PR's icon in the PR's colour,
-  // with a dot when it's my turn. Full rows show their PRs on lines beneath (prRows).
+  // On the compact rail, in place of the space's status: its PR's icon in the PR's colour
+  // (red when it waits on me). Full rows show their PRs on lines beneath (prRows).
   compactPR(w, t) {
     const pr = this.shownPRs(w)[0];
     if (!pr) return null;
-    const status = prAppearance(pr, t);
-    const mine = yourTurn(prTurns(pr, this.prObserver.viewer));
+    const status = prAppearance(pr, t, this.prObserver.viewer);
     return h_flex()
       .id(`space-pr-${w.id}-${pr.repository}-${pr.number}`)
       .gap(3)
       .flex_none()
       .items_center()
       .text_color(status.color)
-      .tooltip(this.prTip(pr, status))
-      .child(Icon(status.icon).size(13).flex_none())
-      .when(mine, (el) => el.child(div().size(5).rounded(3).bg(t.blocked)));
+      .tooltip(prTooltip(pr, t, this.prObserver.viewer))
+      .child(Icon(status.icon).size(13).flex_none());
   }
 
 

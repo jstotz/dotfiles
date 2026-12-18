@@ -62,10 +62,32 @@ export function tabLabel(tab, lead = tabLead(tab)) {
 // A cached entry for another branch than the one checked out there is stale. A PR
 // closed without merging is left out, as the sidebar leaves it out.
 export function spacePRs(space, all = panes()) {
+  const entry = spaceEntry(space, all);
+  return (entry?.prs ?? []).filter((pr) => pr?.number && pr.state !== "CLOSED");
+}
+
+// The gh stack the space's checkout is on, bottom first: [{ branch, number, pr,
+// repository, merged, current }] for its layers with a PR, closed ones left out; []
+// with none. `merged`: gh stack's own mark, known before GitHub answers.
+export function spaceStack(space, all = panes()) {
+  const entry = spaceEntry(space, all);
+  return (entry?.stack?.branches ?? [])
+    .filter((b) => b.number && b.pr?.state !== "CLOSED")
+    .map((b) => ({
+      branch: b.branch,
+      number: b.number,
+      pr: b.pr ?? null,
+      repository: entry.stack.repository,
+      merged: b.pr?.state === "MERGED" || b.merged === true,
+      current: b.branch === entry.branch,
+    }));
+}
+
+function spaceEntry(space, all) {
   const tabs = new Set((space.tabs ?? []).map((tab) => tab.id));
   const folder = all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
   const entry = shared("gh.prs")?.data?.[JSON.stringify([space.machine ?? null, folder])];
   const branch = all.find((p) => tabs.has(p.tab) && p.cwd === folder)?.branch;
-  if (!Array.isArray(entry?.prs) || (branch && entry.branch !== branch)) return [];
-  return entry.prs.filter((pr) => pr?.number && pr.state !== "CLOSED");
+  if (!Array.isArray(entry?.prs) || (branch && entry.branch !== branch)) return null;
+  return entry;
 }

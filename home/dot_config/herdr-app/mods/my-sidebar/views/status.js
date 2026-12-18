@@ -1,6 +1,6 @@
 // The window's bottom bar: Herdr's workspace-status mod (as shipped with 0.1.16:
 // machine, branch, agents, the palette hint), with the selected space's pull request
-// after the agents, as its sidebar row shows it: state, number and whose move it is.
+// after the agents, as its sidebar lines show them (pr-mark.js).
 // Compare with mods/workspace-status after a Herdr upgrade.
 //
 // The PR comes from the spaces list's cache in shared state (gh.prs, git/pr-status.js);
@@ -8,11 +8,9 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, agents, theme, run, window, keys, shared } from "herdr";
-import { spacePRs } from "../shared.js";
-import { prAppearance } from "../git/pr-status.js";
-import { prTurns, turnLabel, turnText, yourTurn } from "../git/turn.js";
+import { spacePRs, spaceStack } from "../shared.js";
+import { PRMark, prTooltip } from "./pr-mark.js";
 import { GH } from "../git/github.js";
-import { Icon } from "./ui.js";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -81,42 +79,40 @@ export class Status {
     return key ? `${key}  commands` : "commands";
   }
 
-  // The space's first PR: its state's icon and color, number, state, and whose move it
-  // is ("you" stands out). A click opens it; more PRs on the branch show as "+N".
-  pullRequest(space, t) {
-    const prs = spacePRs(space);
-    const pr = prs[0];
-    if (!pr) return null;
+  // The space's PRs, drawn as its sidebar lines draw them (views/pr-mark.js) but without
+  // titles: on a gh stack every layer bottom first, a triangle on the one checked out and
+  // merged layers faded, else the checkout's own PRs. Its colour says whose move it is;
+  // a click opens a PR, and its tooltip says the rest.
+  pullRequests(space, t) {
     const me = shared(GH.viewer) ?? null;
-    const status = prAppearance(pr, t);
-    const turns = prTurns(pr, me);
-    const who = turnLabel(turns, me);
-    const mine = yourTurn(turns);
-    const url = pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`;
-    const tip = [`${pr.repository}#${pr.number} · ${status.label}`, turnText(turns, me), pr.title, url].filter(Boolean);
+    const layers = spaceStack(space).filter((l) => l.pr || l.merged);
+    const stacked = layers.length > 1;
+    const rows = stacked
+      ? layers.map((l) => ({ ...l, pr: l.pr ?? { state: "MERGED", number: l.number, repository: l.repository } }))
+      : spacePRs(space).map((pr, i) => ({ pr, number: pr.number, current: i === 0, merged: pr.state === "MERGED" }));
+    if (!rows.length) return null;
     return h_flex()
-      .id("status-pr")
-      .gap(6)
+      .gap(8)
       .items_center()
-      .rounded(4)
-      .px(4)
-      .mx(-4)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .tooltip(tip.join("\n"))
-      .on_click((_e, cx) => cx.open_url(url))
-      .child(Icon(status.icon, 13).flex_none().text_color(status.color))
-      .child(div().text_color(t.foreground).child(`#${pr.number}`))
-      .child(div().text_color(status.color).child(status.label))
-      .when(Boolean(who), (el) =>
-        el.child(
-          div()
-            .text_color(mine ? t.blocked : t.muted)
-            .when(mine, (d) => d.font_bold())
-            .child(`waiting on ${who}`),
-        ),
-      )
-      .when(prs.length > 1, (el) => el.child(div().text_color(t.dim).child(`+${prs.length - 1}`)));
+      .children(
+        rows.map((r) => {
+          const url = r.pr.url || `https://github.com/${r.pr.repository}/pull/${r.number}`;
+          const tip = r.pr.title ? prTooltip(r.pr, t, me) : `#${r.number} · Merged`;
+          return h_flex()
+            .id(`status-pr-${r.number}`)
+            .gap(2)
+            .items_center()
+            .rounded(4)
+            .px(3)
+            .mx(-3)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .tooltip(`${tip}${stacked && r.current ? "\n(checked out)" : ""}\n${url}`)
+            .on_click((_e, cx) => cx.open_url(url))
+            .when(stacked && r.current, (el) => el.child(div().text_size(13).text_color(t.dim).child("\u25b8")))
+            .child(PRMark(r.pr, t, { faded: r.merged && !r.current, viewer: me }));
+        }),
+      );
   }
 
   render() {
@@ -126,7 +122,7 @@ export class Status {
     const needs = list.filter((a) => a.status === "blocked").length;
     const label = (icon, text) =>
       h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
-    const pr = space ? this.pullRequest(space, t) : null;
+    const pr = space ? this.pullRequests(space, t) : null;
     return h_flex()
       .size_full()
       .px(14)

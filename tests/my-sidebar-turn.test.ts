@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { prTurns, turnLabel, turnText } from '../home/dot_config/herdr-app/mods/my-sidebar/git/turn.js';
+import { prTurns, turnText } from '../home/dot_config/herdr-app/mods/my-sidebar/git/turn.js';
 
 const pr = (over: Record<string, unknown>) => ({
   number: 7,
@@ -87,14 +87,10 @@ test('an approved PR waits on its author to merge, once checks finish', () => {
   expect(prTurns(pr({ reviewDecision: 'APPROVED', mergeStateStatus: 'BEHIND' }), 'me')[0].reason).toBe('Update the branch');
 });
 
-test('text and label', () => {
+test('text', () => {
   const turns = [you(['tommy'], 'Fix failing checks'), you(['alice', 'me'], 'Review requested')];
   expect(turnText(turns, 'me')).toBe('Waiting on @alice, you · Review requested\nWaiting on @tommy · Fix failing checks');
-  expect(turnLabel(turns, 'me')).toBe('you');
-  expect(turnLabel([you(['tommy'], 'Draft'), you(['alice'], 'Review requested')], 'me')).toBe('@tommy');
-  expect(turnLabel([you(['averyverylongname', 'b'], '')], 'me')).toBe('@averyverylo… +1');
   expect(turnText([you([], 'Checks running')], 'me')).toBe('Checks running');
-  expect(turnLabel([you([], 'Checks running')], 'me')).toBe('');
   expect(turnText([], 'me')).toBe('');
 });
 

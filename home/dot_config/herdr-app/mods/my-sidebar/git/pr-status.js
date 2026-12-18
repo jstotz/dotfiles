@@ -5,41 +5,50 @@ import { ISSUE_LINK_CONFIG } from "./issues.js";
 import { github, GH } from "./github.js";
 import { findStack } from "./stacks.js";
 import { checksStatus } from "./checks.js";
+import { prTurns, yourTurn } from "./turn.js";
 
 export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
 
-/** Terminal PR states win over draft/CI flags left over from when it was open. */
-// "Waiting on something else" (queued, auto-merge, checks running): the theme's working
+// Waiting on automation (running checks, the merge queue's spinner): the theme's working
 // colour, the agents' spinner's, else GitHub's own amber ("attention").
 const busyColor = (colors) => colors.working ?? (colors.is_dark === false ? "#9a6700" : "#d29922");
 
-export function prAppearance(pr, colors) {
+/**
+ * A PR's icon, colour and label. The colour says whose move it is, people only: red when
+ * it waits on me (`viewer`, my login), yellow on someone else, green on no one, queued or
+ * set to auto-merge included. What automation it waits on (checks, the merge queue) is
+ * the marker beside its number (pr-mark.js). The tooltip names who and says what's wrong.
+ * Drafts stay grey either way; merged is purple. The whole colour convention is at the
+ * top of views/pr-mark.js. Merged and closed win over draft and
+ * check flags left over from when it was open.
+ */
+export function prAppearance(pr, colors, viewer = null) {
   if (pr.state === "MERGED") return { icon: "merged", color: colors.ansi5, label: "Merged" };
-  if (pr.state === "CLOSED") return { icon: "closed", color: colors.ansi1, label: "Closed" };
+  if (pr.state === "CLOSED") return { icon: "closed", color: colors.dim, label: "Closed" };
   if (pr.isDraft) return { icon: "draft", color: colors.dim, label: "Draft" };
-  // In the merge queue: the busy colour, whatever its checks say.
-  // A queue entry that turns UNMERGEABLE is about to be dropped, so it shows red.
+  const turns = viewer ? prTurns(pr, viewer) : [];
+  const mine = yourTurn(turns);
+  // Someone named owes a move (the author, a reviewer), not only checks or the queue.
+  const theirs = !mine && turns.some((turn) => turn.on.length > 0);
+  const look = (icon, color, label) => ({ icon, color: mine ? colors.ansi1 : theirs ? colors.ansi3 : color, label });
   const queue = pr.mergeQueueEntry;
-  const busy = busyColor(colors);
   if (queue) {
     const at = queue.position ? ` (#${queue.position})` : "";
-    if (queue.state === "UNMERGEABLE")
-      return { icon: "merge-queue", color: colors.ansi1, label: "Failing in merge queue" };
-    return { icon: "merge-queue", color: busy, label: `Queued to merge${at}` };
+    if (queue.state === "UNMERGEABLE") return look("merge-queue", colors.ansi2, "Failing in merge queue");
+    return look("merge-queue", colors.ansi2, `Queued to merge${at}`);
   }
   // Failed checks, a cancelled run aside (git/checks.js).
   const { failed } = checksStatus(pr);
-  const open = (color, label) => ({ icon: "pull-request", color, label });
-  if (pr.mergeStateStatus === "DIRTY") return open(colors.ansi1, "Conflicts");
-  if (failed) return open(colors.ansi1, "Checks failed");
-  if (pr.reviewDecision === "CHANGES_REQUESTED") return open(colors.ansi3, "Changes requested");
+  if (pr.mergeStateStatus === "DIRTY") return look("pull-request", colors.ansi2, "Conflicts");
+  if (failed) return look("pull-request", colors.ansi2, "Checks failed");
+  if (pr.reviewDecision === "CHANGES_REQUESTED") return look("pull-request", colors.ansi2, "Changes requested");
   // Auto-merge looks like the queue: GitHub merges it once nothing above blocks it.
-  if (pr.autoMergeRequest) return { icon: "merge-queue", color: busy, label: "Auto-merge enabled" };
+  if (pr.autoMergeRequest) return look("merge-queue", colors.ansi2, "Auto-merge enabled");
   // CLEAN is GitHub's own "mergeable now": an empty decision means no review is required.
   if (pr.mergeStateStatus === "CLEAN" && (pr.reviewDecision === "APPROVED" || !pr.reviewDecision))
-    return open(colors.ansi2, "Ready to merge");
-  return open(colors.ansi2, "Open");
+    return look("pull-request", colors.ansi2, "Ready to merge");
+  return look("pull-request", colors.ansi2, "Open");
 }
 
 /**
