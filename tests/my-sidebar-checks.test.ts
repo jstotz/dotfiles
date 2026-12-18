@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { checksSummary, readCheckCounts } from '../home/dot_config/herdr-app/mods/my-sidebar/git/checks.js';
+import { checksStatus, checksSummary, readCheckCounts } from '../home/dot_config/herdr-app/mods/my-sidebar/git/checks.js';
 
 const open = (checkCounts: { state: string; count: number }[] | undefined, over: Record<string, unknown> = {}) => ({
   state: 'OPEN',
@@ -26,7 +26,11 @@ test('a running check wins, even over a failure GitHub already rolled up', () =>
 
 test('then failed, then queued, then passed', () => {
   expect(checksSummary(open([{ state: 'FAILURE', count: 1 }, { state: 'QUEUED', count: 2 }]))?.state).toBe('failed');
-  expect(checksSummary(open([{ state: 'CANCELLED', count: 1 }, { state: 'SUCCESS', count: 2 }]))?.state).toBe('failed');
+  // A cancelled run was usually replaced by a newer one: it fails nothing.
+  expect(checksSummary(open([{ state: 'CANCELLED', count: 5 }, { state: 'SUCCESS', count: 8 }]))).toEqual({
+    state: 'passed',
+    text: 'Checks: 5 cancelled, 8 passed',
+  });
   expect(checksSummary(open([{ state: 'QUEUED', count: 2 }, { state: 'SUCCESS', count: 3 }]))?.state).toBe('queued');
   expect(checksSummary(open([{ state: 'SUCCESS', count: 3 }, { state: 'SKIPPED', count: 2 }]))).toEqual({
     state: 'passed',
@@ -45,4 +49,10 @@ test('without counts, GitHub rollup decides', () => {
   expect(checksSummary(open(undefined, { checks: 'PENDING' }))?.state).toBe('running');
   expect(checksSummary(open(undefined, { checks: 'FAILURE' }))?.state).toBe('failed');
   expect(checksSummary(open(undefined, { checks: null }))).toBeNull();
+});
+
+test('failed and pending for the PR colour and turn: counts when known, else the rollup', () => {
+  expect(checksStatus(open([{ state: 'CANCELLED', count: 5 }, { state: 'SUCCESS', count: 8 }]))).toEqual({ failed: false, pending: false });
+  expect(checksStatus(open([{ state: 'FAILURE', count: 1 }, { state: 'IN_PROGRESS', count: 1 }]))).toEqual({ failed: true, pending: true });
+  expect(checksStatus(open(undefined, { checks: 'FAILURE' }))).toEqual({ failed: true, pending: false });
 });

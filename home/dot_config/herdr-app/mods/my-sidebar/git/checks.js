@@ -6,6 +6,9 @@
 // others still run. The per-state counts (pr-query.js) tell those apart, so:
 //   running  any check is still going: it may yet change the outcome
 //   failed   any check failed, and none is still going
+// A cancelled run counts for nothing: a newer run of the same job usually replaced it
+// (a workflow's concurrency cancels the older one), and GitHub's rollup calls the
+// whole commit FAILURE over it even when the newer run passed.
 //   queued   checks wait to start, none going and none failed
 //   passed   every check finished without failing
 // Without counts (an answer saved before they were asked for) the rollup decides.
@@ -13,7 +16,6 @@
 const RUNNING = new Set(["IN_PROGRESS"]);
 const QUEUED = new Set(["QUEUED", "PENDING", "WAITING", "REQUESTED", "EXPECTED"]);
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "STALE"]);
-// GitHub fails the commit on a cancelled run too, but the tooltip names it apart.
 const CANCELLED = new Set(["CANCELLED"]);
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "COMPLETED"]);
 const SKIPPED = new Set(["SKIPPED"]);
@@ -30,6 +32,21 @@ export function readCheckCounts(contexts) {
     count,
   }));
   return [...runs, ...statuses].filter((c) => c.count > 0);
+}
+
+/**
+ * Whether a PR's checks have failed, and whether any are still to finish, for its
+ * colour and whose turn it is. From the counts when known, else GitHub's rollup.
+ */
+export function checksStatus(pr) {
+  if (!Array.isArray(pr?.checkCounts)) {
+    return {
+      failed: pr?.checks === "FAILURE" || pr?.checks === "ERROR",
+      pending: pr?.checks === "PENDING" || pr?.checks === "EXPECTED",
+    };
+  }
+  const has = (states) => pr.checkCounts.some((c) => states.has(c.state) && c.count > 0);
+  return { failed: has(FAILED), pending: has(RUNNING) || has(QUEUED) };
 }
 
 /** { state, text } for an open PR's checks, or null with none or for a closed PR. */
@@ -51,8 +68,15 @@ export function checksSummary(pr) {
     return state ? { state, text: `Checks ${WORDS[state]}` } : null;
   }
   // Skipped checks alone still let the PR through, as GitHub counts them.
-  const failed = tally.failed + tally.cancelled > 0;
-  const state = tally.running ? "running" : failed ? "failed" : tally.queued ? "queued" : tally.passed || tally.skipped ? "passed" : null;
+  const state = tally.running
+    ? "running"
+    : tally.failed
+      ? "failed"
+      : tally.queued
+        ? "queued"
+        : tally.passed || tally.skipped
+          ? "passed"
+          : null;
   if (!state) return null;
   const parts = ORDER.filter((s) => tally[s]).map((s) => `${tally[s]} ${WORDS[s]}`);
   return { state, text: `Checks: ${parts.join(", ")}` };

@@ -4,6 +4,7 @@ import { exec, shared } from "herdr";
 import { ISSUE_LINK_CONFIG } from "./issues.js";
 import { github, GH } from "./github.js";
 import { findStack } from "./stacks.js";
+import { checksStatus } from "./checks.js";
 
 export const PR_POLL_MS = 60000;
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
@@ -23,8 +24,8 @@ export function prAppearance(pr, colors) {
       return { icon: "merge-queue", color: colors.ansi1, label: "Failing in merge queue" };
     return { icon: "merge-queue", color: amber, label: `Queued to merge${at}` };
   }
-  // GitHub's rollup folds timed-out, cancelled and action-required runs into FAILURE.
-  const failed = pr.checks === "FAILURE" || pr.checks === "ERROR";
+  // Failed checks, a cancelled run aside (git/checks.js).
+  const { failed } = checksStatus(pr);
   const open = (color, label) => ({ icon: "pull-request", color, label });
   if (pr.mergeStateStatus === "DIRTY") return open(colors.ansi1, "Conflicts");
   if (failed) return open(colors.ansi1, "Checks failed");

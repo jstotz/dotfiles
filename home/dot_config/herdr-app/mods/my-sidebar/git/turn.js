@@ -7,6 +7,7 @@
 // A reviewer who asked for changes owes nothing more until the author asks them again:
 // pushing or replying only leaves the author owing that request.
 // Bots' reviews are left out: they never wait on anybody, and few want a reply.
+import { checksStatus } from "./checks.js";
 
 const same = (a, b) => Boolean(a && b) && a.toLowerCase() === b.toLowerCase();
 const later = (a, b) => ((a ?? "") > (b ?? "") ? a : b);
@@ -43,10 +44,11 @@ export function prTurns(pr, me) {
   if (pr.mergeQueueEntry && pr.mergeQueueEntry.state !== "UNMERGEABLE") return [turn([], "In merge queue")];
 
   // What the author owes, in order of what blocks most.
+  const checks = checksStatus(pr);
   let owed = null;
   if (pr.isDraft) owed = "Draft";
   else if (pr.mergeStateStatus === "DIRTY") owed = "Resolve conflicts";
-  else if (pr.checks === "FAILURE" || pr.checks === "ERROR") owed = "Fix failing checks";
+  else if (checks.failed) owed = "Fix failing checks";
   else if (unanswered.length) owed = `Address changes requested by ${list(unanswered)}`;
   else if (comments.length) owed = `Reply to ${list(comments)}`;
   else if (changes.length) owed = `Re-request review from ${list(changes.map((r) => r.author.login))}`;
@@ -59,7 +61,7 @@ export function prTurns(pr, me) {
   if (reviewTurn) return [reviewTurn];
   // GitHub merges it once checks pass, unless the branch must be brought up to date first.
   if (pr.autoMergeRequest && pr.mergeStateStatus !== "BEHIND") return [turn([], "Auto-merge enabled")];
-  if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return [turn([], "Checks running")];
+  if (checks.pending) return [turn([], "Checks running")];
   if (pr.mergeStateStatus === "BEHIND") return [toAuthor("Update the branch")];
   const approved = pr.reviewDecision === "APPROVED" || (!pr.reviewDecision && pr.mergeStateStatus === "CLEAN");
   if (approved) return [toAuthor("Merge")];
