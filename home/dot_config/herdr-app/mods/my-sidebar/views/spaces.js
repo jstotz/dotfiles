@@ -1128,6 +1128,11 @@ export class Spaces {
     return this.checkoutStatus(w)?.prs ?? [];
   }
 
+  // The checkout's PRs worth drawing: open or merged, not closed unmerged.
+  shownPRs(w) {
+    return this.checkoutPRs(w).filter((pr) => pr.state !== "CLOSED");
+  }
+
   // Space id -> its stack rows (git/stacks.js), for spaces showing more than their own
   // PR. Worked out on the timer (updateStacks): rendering only reads it.
   stacks() {
@@ -1135,10 +1140,12 @@ export class Spaces {
   }
 
   // The PR lines beneath a space: its stack's, else its own PRs, drawn the same way.
+  // A PR closed without merging shows nowhere: it was given up. (Its state still counts
+  // elsewhere, such as when a space is ready to archive.)
   prLines(w) {
     const stacked = this.stacks().get(w.id);
-    if (stacked) return stacked;
-    return this.checkoutPRs(w).map((pr) => ({
+    if (stacked) return stacked.filter((row) => row.pr?.state !== "CLOSED");
+    return this.shownPRs(w).map((pr) => ({
       branch: pr.headRefName ?? "",
       number: pr.number,
       pr,
@@ -1323,7 +1330,7 @@ export class Spaces {
   // On the compact rail, in place of the space's status: its PR's icon in the PR's colour,
   // with a dot when it's my turn. Full rows show their PRs on lines beneath (prRows).
   compactPR(w, t) {
-    const pr = this.checkoutPRs(w)[0];
+    const pr = this.shownPRs(w)[0];
     if (!pr) return null;
     const status = prAppearance(pr, t);
     const mine = yourTurn(prTurns(pr, this.prObserver.viewer));
