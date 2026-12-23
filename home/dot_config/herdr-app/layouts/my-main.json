@@ -42,6 +42,19 @@
           ]
         },
         {
+          "id": "sidebar-usage",
+          "type": "block",
+          "content": {
+            "mod": "my-sidebar",
+            "props": {
+              "view": "usage"
+            }
+          },
+          "size": {
+            "px": 30
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {

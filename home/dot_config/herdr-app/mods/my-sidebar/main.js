@@ -1,5 +1,5 @@
 // My Sidebar, from munza/herdr-mods' Better Sidebar 3.3.0: spaces, agents, both in one
-// block (lists), a footer, a right panel toggle, the space and group menus with
+// block (lists), the agent usage line, a footer, a right panel toggle, the space and group menus with
 // their name prompt, the parent picker, the archive confirmation, the ready-to-archive list, the issue links dialog, the Worktrunk new-worktree dialog, and a task's Start menu with its instructions dialog. A layout or overlay puts one copy per block, and `view` picks the part.
 import { View } from "gpui-kit";
 import { props } from "herdr";
@@ -18,6 +18,7 @@ import { IssueLink } from "./views/issue-link.js";
 import { TaskStart } from "./views/task-start.js";
 import { Breadcrumb } from "./views/breadcrumb.js";
 import { Status } from "./views/status.js";
+import { Usage } from "./views/usage.js";
 
 const PARTS = {
   lists: Lists,
@@ -37,6 +38,7 @@ const PARTS = {
   "task-start": TaskStart,
   breadcrumb: Breadcrumb,
   status: Status,
+  usage: Usage,
 };
 
 export default class BetterSidebar extends View {
