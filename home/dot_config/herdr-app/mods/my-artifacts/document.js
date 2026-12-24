@@ -1,11 +1,12 @@
 // A local Markdown artifact, rendered in a tab: the sidebar's Artifacts tab and pins
 // open it (my-sidebar/views/artifacts.js) with props {file}. It reloads when the file
 // changes, and while it's on screen marks the version drawn as seen, which clears the
-// pin's dot. SEEN and OPEN are the sidebar's.
+// pin's dot. A herdr://space/<id> link goes to that space (links.js). SEEN and OPEN are the sidebar's.
 import { div } from "gpui-kit";
 import { v_flex, TextView } from "gpui-base";
-import { checking, exec, focused, setShared, shared, theme, watchFolder, window } from "herdr";
+import { checking, exec, focused, notify, run, setShared, shared, spaces, theme, watchFolder, window } from "herdr";
 import * as fs from "fs/promises";
+import { findSpace, spaceRef } from "./links.js";
 
 const SEEN = "my-artifacts.seen"; // file -> the modified time seen, in ms
 const OPEN = "my-artifacts.open"; // file -> the tab showing it
@@ -55,6 +56,14 @@ export class Document {
     if (this.modified > (seen[this.file] ?? 0)) setShared(SEEN, { ...seen, [this.file]: this.modified });
   }
 
+  follow(url, cx) {
+    const ref = spaceRef(url);
+    if (ref === null) return cx.open_url(url);
+    const space = findSpace(ref, spaces());
+    if (space) run("space.select", { id: space.id });
+    else notify({ title: "That space isn't open any more" });
+  }
+
   close() {
     this.closed = true;
   }
@@ -70,7 +79,7 @@ export class Document {
       .child(
         this.error
           ? div().m_auto().text_color(t.dim).child(this.error)
-          : TextView.markdown("my-artifacts-markdown", this.text ?? "").selectable(true).scrollable(true).flex_1().min_h(0).px(24).py(16),
+          : TextView.markdown("my-artifacts-markdown", this.text ?? "").selectable(true).on_link_click((url, cx) => this.follow(url, cx)).scrollable(true).flex_1().min_h(0).px(24).py(16),
       );
   }
 }
