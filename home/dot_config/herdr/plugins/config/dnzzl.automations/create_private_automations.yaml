@@ -1,0 +1,14 @@
+# herdr-automations: saved agent prompts on cron schedules, each run a space in
+# the Herdr app (installed by run_after_install-herdr-automations.sh). chezmoi
+# only creates this file; after that the Automations panel and
+# `herdr-automations put` own it and keep its comments. Hand edits are picked up
+# within 30 s. Reference:
+# https://github.com/DnzzL/herdr-automations/blob/v0.15.0/automations.example.yaml
+#
+# A run is an interactive agent with nobody there to answer it: give Claude
+# entries agent_args: ["--permission-mode", "auto"] (the panel's form doesn't
+# show agent_args but keeps them), or a run stops at its first permission prompt.
+# workspace: root runs in the repo itself instead of a fresh worktree per run.
+backend: hc
+
+automations:

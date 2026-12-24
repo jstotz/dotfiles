@@ -1,7 +1,9 @@
 # The Herdr terminal app's setup, replaced by the Herdr desktop app.
 .config/herdr/config.toml
 .config/herdr/patches
-.config/herdr/plugins
+.config/herdr/plugins/local
+.config/herdr/plugins/config/persiyanov.reviewr
+.config/herdr/plugins/config/worktrunk
 .config/herdr-automatic-rename
 .config/tuicr
 .agents/skills/tuicr

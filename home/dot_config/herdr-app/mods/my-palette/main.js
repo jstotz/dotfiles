@@ -109,6 +109,7 @@ const MOD_ENTRIES = [
   { name: "my-sidebar.all-artifacts", args: {}, group: "Review", title: "All artifacts", words: "artifacts all global search find claude docs pages files briefing pinned" },
   { name: "my-sidebar.tasks", args: {}, group: "Review", title: "Tasks", words: "tasks reviews review requests requested pr pull request reviewer issues assigned worktree space todo" },
   { name: "my-sidebar.issues", args: {}, group: "Review", title: "Issues", words: "issues issue github linked space plan panel" },
+  { name: "my-sidebar.automations", args: {}, group: "Agents", title: "Automations", words: "automations scheduled cron prompts runs status briefing report" },
   { name: "my-sidebar.link-issues", args: {}, group: "Review", title: "Link issues to this space", words: "link issues issue github branch space" },
   { name: "my-sidebar.archive-ready", args: {}, group: "Spaces", title: "Archive ready spaces", words: "archive done merged approved worktree cleanup clean up wt" },
   { name: "my-sidebar.closed-panes", args: {}, group: "Spaces", title: "Closed panes", words: "closed history reopen restore undo tab pane recent killed" },

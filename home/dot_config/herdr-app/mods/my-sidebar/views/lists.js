@@ -1,22 +1,23 @@
 // Spaces and agents in one block. Combined (the default): tabs for Spaces, with
 // each space's tabs and agents under it, Agents, and Tasks (the PRs I review and the
 // issues assigned to me, with a count of those that have no space: tasks.js), and
-// Artifacts (artifacts.js), whose pins show above the spaces. With
+// Artifacts (artifacts.js), whose pins show above the spaces, and Automations
+// (herdr-automations' panel, automations-panel.js) once it is installed. With
 // `combined: false` in the settings: the two lists one above the other, as two blocks
 // of this mod would draw them.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, spaces, theme, setAgentOrder, shared } from "herdr";
+import { agents, focused, spaces, theme, setAgentOrder, shared, exec, home } from "herdr";
 import { Spaces, carry } from "./spaces.js";
 import { isArchiving } from "../git/archive.js";
 import { Agents } from "./agents.js";
 import { Tasks, tasksWaiting } from "./tasks.js";
 import { Artifacts } from "./artifacts.js";
+import AutomationsPanel, { AUTOMATIONS_KEY } from "./automations-panel.js";
 import { TEXT, Badge, Rail, Icon } from "./ui.js";
+import { tabFit } from "./tab-fit.js";
 
-// The narrowest sidebar with room for the Artifacts tab's title; below it, its icon.
-const ARTIFACTS_TITLE = 356;
-const TABS = ["spaces", "agents", "tasks", "artifacts"];
+const TABS = ["spaces", "agents", "tasks", "artifacts", "automations"];
 // `my-sidebar.tasks` and `my-sidebar.all-artifacts` (panel-toggle.js) ask every copy to show a tab through this.
 export const SHOW_TAB_KEY = "my-sidebar.show-tab";
 // A folded space speaks for its agents: the most urgent one's state.
@@ -33,6 +34,20 @@ export class Lists {
     this.artifacts.init(props, cx);
     cx.timer.every(1000, (cx) => {
       if (this.tab === "artifacts") this.artifacts.tick(cx);
+    });
+    // The Automations tab, a nested copy of the panel, only where the scheduler is
+    // installed (run_after_install-herdr-automations.sh). Made at once rather than on
+    // first view, so its toasts for failed and missed runs come from any tab.
+    this.automations = null;
+    this.automationsChecked = false;
+    cx.spawn(async (cx) => {
+      let installed = false;
+      try {
+        installed = (await exec(`${home()}/.local/bin/herdr-automations`, ["version"])).code === 0;
+      } catch {}
+      if (installed) this.automations = cx.new(AutomationsPanel);
+      this.automationsChecked = true;
+      cx.notify();
     });
     this.shownAsk = shared(SHOW_TAB_KEY)?.at ?? 0;
     const stored = localStorage.getItem("lists.tab");
@@ -109,6 +124,8 @@ export class Lists {
       if (TABS.includes(ask.tab)) this.tab = ask.tab;
     }
     if (this.tab === "tasks" && !this.hasTasks()) this.tab = "spaces";
+    // A saved Automations tab waits for the check; without the scheduler it's Spaces.
+    if (this.tab === "automations" && this.automationsChecked && !this.automations) this.tab = "spaces";
     const collapsed = this.spaces.collapsed();
     const root = v_flex()
       .id("better-sidebar-lists")
@@ -117,9 +134,9 @@ export class Lists {
       .bg(t.chrome)
       .text_size(TEXT.body)
       .on_size_change((size, cx) => {
-        const titled = this.spaces.width >= ARTIFACTS_TITLE;
+        const fit = this.fit();
         this.spaces.resized(size, cx);
-        if (titled !== size.width >= ARTIFACTS_TITLE) cx.notify();
+        if (fit !== this.fit()) cx.notify();
       });
     this.spaces.under = null;
     this.spaces.quiet = null;
@@ -146,6 +163,7 @@ export class Lists {
     root.child(this.tabBar(t, view));
     if (this.tab === "tasks") return root.child(this.tasks.render(t));
     if (this.tab === "artifacts") return root.child(this.artifacts.render());
+    if (this.tab === "automations") return root.child(this.automations ?? div());
     if (this.tab !== "spaces") return root.child(this.agents.render({ view, heading: false }));
 
     // Spaces, each with its tabs and agents beneath in tab order, so rows don't move as
@@ -238,13 +256,17 @@ export class Lists {
     const needed = all.filter((a) => a.status === "blocked").length;
     const unseen = all.filter((a) => a.status === "done").length;
     const agentsTint = needed ? t.blocked : unseen ? t.done : null;
+    // Finished runs I haven't opened, tinted like Agents: failed ones first.
+    const runs = shared(AUTOMATIONS_KEY) ?? { unread: 0, failed: 0 };
+    const runsTint = runs.failed ? t.blocked : runs.unread ? t.done : null;
+    const fit = this.fit();
     const agentsTip = needed
       ? `${needed} ${needed === 1 ? "agent needs" : "agents need"} you`
       : `${unseen} ${unseen === 1 ? "agent" : "agents"} finished`;
     const tab = (id, label, count, alert = false, tint = null) =>
       h_flex()
         .id(`lists-tab-${id}`)
-        .px(10)
+        .px(fit.pad)
         .h(24)
         .gap(5)
         .justify_center()
@@ -302,11 +324,18 @@ export class Lists {
           )
           // A dot while a pinned file has changes I haven't seen.
           .child(
-            this.spaces.width >= ARTIFACTS_TITLE
+            fit.artifacts
               ? tab("artifacts", "Artifacts", null).when(this.artifacts.hasUnseen(), (el) =>
                   el.child(div().size(6).flex_none().rounded(3).bg(t.accent)),
                 )
-              : this.artifactsIcon(t),
+              : this.iconTab(t, "artifacts", "file", "Artifacts", this.artifacts.hasUnseen() ? t.accent : null),
+          )
+          .when(Boolean(this.automations), (el) =>
+            el.child(
+              fit.automations
+                ? tab("automations", "Automations", runs.unread || null, false, runsTint)
+                : this.iconTab(t, "automations", "clock", runs.unread ? `Automations: ${runs.unread} not opened` : "Automations", runsTint),
+            ),
           ),
       )
       .child(
@@ -316,15 +345,21 @@ export class Lists {
             ? this.tasks.refreshButton(t)
             : this.tab === "artifacts"
               ? this.artifacts.refreshButton(t)
-              : this.agents.sortMenu(),
+              : this.tab === "automations"
+                ? div() // the panel has its own header and +
+                : this.agents.sortMenu(),
       );
   }
 
-  // The Artifacts tab where its title doesn't fit.
-  artifactsIcon(t) {
-    const on = this.tab === "artifacts";
+  fit() {
+    return tabFit(this.spaces.width ?? Infinity, Boolean(this.automations));
+  }
+
+  // A tab whose title doesn't fit: its icon, with a dot in place of a badge.
+  iconTab(t, id, icon, label, dot) {
+    const on = this.tab === id;
     return h_flex()
-      .id("lists-tab-artifacts")
+      .id(`lists-tab-${id}`)
       .relative()
       .flex_none()
       .size(24)
@@ -332,15 +367,13 @@ export class Lists {
       .items_center()
       .rounded(6)
       .cursor_pointer()
-      .tooltip("Artifacts")
-      .accessibility_label("Artifacts")
+      .tooltip(label)
+      .accessibility_label(label)
       .text_color(on ? t.foreground : t.dim)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
-      .on_click((_e, cx) => this.pick("artifacts", cx))
-      .child(Icon("file", 13))
-      .when(this.artifacts.hasUnseen(), (el) =>
-        el.child(div().absolute().top(3).right(3).size(6).rounded(3).bg(t.accent)),
-      );
+      .on_click((_e, cx) => this.pick(id, cx))
+      .child(Icon(icon, 13))
+      .when(Boolean(dot), (el) => el.child(div().absolute().top(3).right(3).size(6).rounded(3).bg(dot)));
   }
 }
