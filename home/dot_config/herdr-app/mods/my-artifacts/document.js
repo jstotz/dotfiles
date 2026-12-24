@@ -19,6 +19,9 @@ export class Document {
     this.text = null;
     this.modified = 0;
     if (checking()) return;
+    // The icon the sidebar gives this mod's tabs (my-sidebar/views/agents.js, tabRow).
+    const icons = shared("mod-icons") ?? {}, icon = "mods/my-artifacts/artifact.svg";
+    if (icons["my-artifacts"] !== icon) setShared("mod-icons", { ...icons, "my-artifacts": icon });
     cx.spawn(async (cx) => {
       while (!this.closed) {
         await this.load();
