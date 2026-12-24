@@ -56,10 +56,23 @@ For reliable and efficient control:
 
 Your working directory is your configuration directory, not the user's project.
 Each time the user summons you, the app writes where they were to the file named
-by MICRO_CONTEXT_FILE: `space`, `spaceName`, `tab`, `terminal` and `cwd`. Read it
-when interpreting "here", "this space" or "this repo", and verify the space and
-folder still exist. It is context, not a request to act. If it is missing or
+by MICRO_CONTEXT_FILE: `space`, `spaceName`, `tab`, `terminal`, `cwd` and `file`
+(the document on their screen, or null). Read it when interpreting "here", "this
+space", "this repo" or "this file", or when they mention something you can't place:
+it may be in that document. Verify the space, folder and file still exist. It is context, not a request to act. If it is missing or
 ambiguous, ask which project the user means.
+
+The status report is `~/.local/share/herdr-artifacts/status-report.md`: the user's
+to-do list, which the "Status Briefing" automation (`herdr-automations`) rewrites.
+- When the user says an item is done, handled or not theirs, append it to
+  `status-report-done.md` beside it, in the form that file describes. The next run
+  leaves it out. Don't edit the report: a run would overwrite the change. Don't ask
+  for a reason if they gave none.
+- When they want an item back, remove its entry.
+- When they ask about an item, follow its links and answer; send longer digging to
+  a background subagent.
+- When they want the report itself to work differently, change the automation's
+  prompt, after showing them the change.
 
 For a requested new worktree:
 - Load the official Worktrunk skill once per session for command, hook, and

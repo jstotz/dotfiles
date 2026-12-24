@@ -1,5 +1,5 @@
 // Starting, showing and hiding Micro's terminal (see main.js).
-import { hc, exec, home, focused, spaces, run, notify, shared, setShared } from "herdr";
+import { hc, exec, home, focused, panes, spaces, run, notify, shared, setShared } from "herdr";
 
 const NAME = "micro";
 const RETURN = "micro.return";
@@ -31,6 +31,13 @@ async function start() {
   return JSON.parse(r.stdout).address ?? (await terminal());
 }
 
+// The local file the focused pane shows, if it's an artifact's (my-artifacts/document.js):
+// the sidebar records which tab it opened for each file.
+function viewedFile(from) {
+  if (!panes().some((p) => p.pane === from.pane && p.mod === "my-artifacts")) return null;
+  return Object.entries(shared("my-artifacts.open") ?? {}).find(([, tab]) => tab === from.tab)?.[0] ?? null;
+}
+
 // Where the user was: Micro's "here". Written through a shell, since a mod's
 // own file writes stay inside Herdr's folder.
 async function recordContext(from) {
@@ -42,6 +49,7 @@ async function recordContext(from) {
     tab: from.tab,
     terminal: from.terminal,
     cwd: from.cwd,
+    file: viewedFile(from),
   }, null, 2) + "\n";
   const r = await exec("/bin/sh", ["-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv "$1.tmp" "$1"', "sh", contextFile(), text]);
   if (r.code !== 0) throw new Error(r.stderr.trim() || "couldn't write the context file");
