@@ -190,14 +190,33 @@ export class Artifacts {
     return div().size(7).flex_none().rounded(4).bg(t.accent);
   }
 
-  // The Spaces tab's rows above the spaces: press to open, drag to reorder.
-  pinRows(t) {
+  // The tabs that show a pinned file and nothing else: the pin stands for them, so
+  // they get no row beneath their space.
+  pinTabs() {
+    const open = shared(OPEN) ?? {};
+    const all = panes();
+    return new Set(
+      this.pins()
+        .map((p) => open[p.id])
+        .filter((id) => {
+          const inTab = id ? all.filter((p) => p.tab === id) : [];
+          return inTab.length > 0 && inTab.every((p) => p.mod === "my-artifacts");
+        }),
+    );
+  }
+
+  // The Spaces tab's rows above the spaces: press to open, drag to reorder. Lit while
+  // its file is on screen.
+  pinRows(t, shownTab) {
     const rows = this.pinned();
+    const open = shared(OPEN) ?? {};
+    const tabs = this.pinTabs();
     const seen = shared(SEEN) ?? {};
     return rows.map((r, i) => {
       const unseen = isUnseen(r, seen);
       const gone = r.missing && r.local && this.files !== null;
       const key = `pin:${r.id}`;
+      const lit = Boolean(shownTab) && open[r.id] === shownTab && tabs.has(shownTab);
       return h_flex()
         .id(`artifact-pinned-${r.id}`)
         .relative()
@@ -209,6 +228,7 @@ export class Artifacts {
         .rounded(7)
         .cursor_pointer()
         .when(i === rows.length - 1, (el) => el.mb(6))
+        .when(lit, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
         .on_hover((on, cx) => this.hover(key, on, cx))
         .tooltip(gone ? `${r.id} is gone` : unseen ? `Changed ${ago(r.at)}` : r.title)
@@ -237,7 +257,7 @@ export class Artifacts {
             .flex_1()
             .min_w(0)
             .truncate()
-            .text_color(gone ? t.dim : unseen ? t.foreground : t.muted)
+            .text_color(gone ? t.dim : unseen || lit ? t.foreground : t.muted)
             .when(unseen, (el) => el.font_medium())
             .child(r.title),
         )

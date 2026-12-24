@@ -175,18 +175,20 @@ export class Lists {
     const pinned = view.groups.find((g) => g.id === "pinned");
     const pins = pinned?.members.map((a) => a.address) ?? [];
     order.push(...pins);
-    this.spaces.above = () => [...this.artifacts.pinRows(t), ...(pinned ? this.agents.groupRows(pinned, 0, view, t) : [])];
+    this.spaces.above = () => [...this.artifacts.pinRows(t, focused()?.tab), ...(pinned ? this.agents.groupRows(pinned, 0, view, t) : [])];
     const nest = (lines, row) =>
       h_flex().w_full().min_w(0).children(lines.map((l) => Rail(l))).child(row.flex_1().min_w(0));
     // A space's agents hang from its line; a main space's worktrees come after them,
     // so its line carries on, and a worktree's own agents sit one step further in.
-    // Every tab shows: a tab with agents as its agents, any other as itself.
+    // Every tab shows, a tab with agents as its agents, any other as itself, but for
+    // a pinned artifact's: its pin above stands for it.
     const shownTab = focused()?.tab;
+    const pinTabs = this.artifacts.pinTabs();
     const plain = (tab) => !all.some((a) => a.tab === tab.id);
     const itemsOf = (w) =>
       w.tabs.flatMap((tab) =>
         plain(tab)
-          ? tab.settled ? [] : [{ tab }]
+          ? tab.settled || pinTabs.has(tab.id) ? [] : [{ tab }]
           : all.filter((a) => a.tab === tab.id && !pins.includes(a.address)).map((a) => ({ a })),
       );
     // A space with anything beneath it folds; folded, it shows its agents' state.
@@ -239,7 +241,9 @@ export class Lists {
     };
     // One row lit: a space whose focused agent or tab shows beneath it leaves it to that row.
     // A folded space keeps the fill: what's focused beneath it isn't drawn.
+    // Neither does one showing a pinned artifact: its pin is lit.
     this.spaces.quiet = (w) =>
+      w.tabs.some((tab) => tab.id === shownTab && pinTabs.has(tab.id)) ||
       !folded(w) &&
       (all.some((a) => a.space === w.id && a.focused) || w.tabs.some((tab) => tab.id === shownTab && plain(tab)));
     const body = this.spaces.body(t, false);
