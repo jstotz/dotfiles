@@ -106,6 +106,7 @@ const MOD_ENTRIES = [
   { name: "my-sidebar.review", args: {}, group: "Review", title: "Review changes", words: "changes diff code review my-review panel" },
   { name: "my-sidebar.prs", args: {}, group: "Review", title: "Pull requests", words: "pr pull request github branch-pr checks merge" },
   { name: "my-sidebar.artifacts", args: {}, group: "Review", title: "Artifacts", words: "artifacts claude docs pages agents space" },
+  { name: "my-sidebar.all-artifacts", args: {}, group: "Review", title: "All artifacts", words: "artifacts all global search find claude docs pages files briefing pinned" },
   { name: "my-sidebar.tasks", args: {}, group: "Review", title: "Tasks", words: "tasks reviews review requests requested pr pull request reviewer issues assigned worktree space todo" },
   { name: "my-sidebar.issues", args: {}, group: "Review", title: "Issues", words: "issues issue github linked space plan panel" },
   { name: "my-sidebar.link-issues", args: {}, group: "Review", title: "Link issues to this space", words: "link issues issue github branch space" },

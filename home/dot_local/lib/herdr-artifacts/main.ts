@@ -9,6 +9,10 @@
 // <title> of the file it was last published from; a Claude Doc's from claude.ai,
 // read by `refresh-titles` (headless Claude Code with the Claude Docs connector,
 // read-only) into a cache that the list prefers.
+//
+// For the sidebar's Artifacts tab (mods/my-sidebar), --all lists those of every
+// session on this computer, keeping what each transcript held until it changes, and
+// --files lists the local artifacts: files that agents write to LOCAL_DIR.
 import { spawnSync } from 'node:child_process';
 import { createReadStream, mkdirSync, openSync, readSync, closeSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -33,10 +37,13 @@ export type Artifact = {
 type Titles = Record<string, { title: string | null; checked: string; elsewhere?: boolean; description?: string | null; name?: string; share?: string; searched?: string }>;
 
 const USAGE = `usage: herdr-artifacts [--json] <folder>...
+       herdr-artifacts [--json] --all
+       herdr-artifacts [--json] --files
        herdr-artifacts refresh-titles <folder>...
 
 Artifacts created or used by Claude Code sessions that ran in the folders,
-newest first. refresh-titles reads the current titles of their Claude Docs
+newest first; --all: by sessions in any folder. --files: the files in
+~/.local/share/herdr-artifacts, last changed first. refresh-titles reads the current titles of their Claude Docs
 from claude.ai (through headless Claude Code) into the title cache.`;
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'herdr-artifacts');
@@ -201,6 +208,109 @@ async function scan(file: string, session: string, found: Map<string, Artifact>)
   }
 }
 
+// Folds a transcript's artifacts into the list, as record() does its calls.
+export function combine(found: Map<string, Artifact>, a: Artifact) {
+  const into = found.get(a.url);
+  if (!into) { found.set(a.url, { ...a, sessions: [...a.sessions] }); return; }
+  if (a.title && (!into.title || (a.titled ?? '') >= (into.titled ?? ''))) { into.title = a.title; into.titled = a.titled; }
+  // The later use's description and names, as if the calls were read in order.
+  const [old, late] = a.last >= into.last ? [into, a] : [a, into];
+  into.description = late.description ?? old.description;
+  for (const key of ['name', 'share', 'slug'] as const) { const v = late[key] ?? old[key]; if (v) into[key] = v; }
+  into.created ||= a.created;
+  if (a.first < into.first) into.first = a.first;
+  if (a.last > into.last) into.last = a.last;
+  for (const s of a.sessions) if (!into.sessions.includes(s)) into.sessions.push(s);
+}
+
+type Scanned = Record<string, { size: number; mtime: number; found: Artifact[] }>;
+// Raise when scan() finds more or something else, so every transcript is read again.
+const SCAN_VERSION = 1;
+const scannedFile = () => join(stateDir(), 'transcripts.json');
+
+// The artifacts of every session on this computer. Only transcripts that changed
+// since the last time are read. Nothing is searched for elsewhere: this is everywhere.
+export async function everywhere() {
+  const root = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
+  let before: Scanned = {};
+  try { const c = JSON.parse(readFileSync(scannedFile(), 'utf8')); if (c.version === SCAN_VERSION) before = c.files; } catch {}
+  const now: Scanned = {}, todo: string[] = [];
+  let dirs: string[] = [];
+  try { dirs = readdirSync(root); } catch {}
+  for (const dir of dirs) {
+    let files: string[] = [];
+    try { files = readdirSync(join(root, dir)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+    for (const f of files) {
+      const path = join(root, dir, f);
+      try {
+        const st = statSync(path);
+        if (!st.isFile()) continue;
+        const kept = before[path];
+        if (kept?.size === st.size && kept.mtime === st.mtimeMs) now[path] = kept;
+        else { now[path] = { size: st.size, mtime: st.mtimeMs, found: [] }; todo.push(path); }
+      } catch {}
+    }
+  }
+  const changed = todo.length > 0 || Object.keys(before).length !== Object.keys(now).length;
+  const worker = async () => {
+    for (let path = todo.pop(); path; path = todo.pop()) {
+      const found = new Map<string, Artifact>();
+      try { await scan(path, path.split('/').pop()!.replace(/\.jsonl$/, ''), found); } catch { delete now[path]; continue; }
+      now[path].found = [...found.values()];
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  if (changed) {
+    mkdirSync(stateDir(), { recursive: true });
+    const tmp = `${scannedFile()}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ version: SCAN_VERSION, files: now }));
+    renameSync(tmp, scannedFile());
+  }
+  const found = new Map<string, Artifact>();
+  for (const { found: list } of Object.values(now)) for (const a of list) combine(found, a);
+  const titles = loadTitles();
+  for (const a of found.values()) if (titles[a.url]?.share) a.share ??= titles[a.url].share;
+  return finish(found, titles);
+}
+
+export const LOCAL_DIR = join(homedir(), '.local/share/herdr-artifacts');
+export type LocalFile = { path: string; title: string; description: string | null; modified: number };
+
+// A Markdown file's title and description: its front matter's, else its first
+// heading and first paragraph. Without a heading, the file's name is the title.
+export function markdownInfo(text: string): { title: string | null; description: string | null } {
+  const front = text.match(/^---\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/);
+  const field = (name: string) => front?.[1].match(new RegExp(`^${name}:\\s*(.+)$`, 'm'))?.[1].trim().replace(/^(["'])(.*)\1$/, '$2') || null;
+  const lines = text.slice(front?.[0].length ?? 0).split(/\r?\n/);
+  const plain = (s: string) => s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]|<[^>]*>/g, '').trim();
+  const heading = lines.map((l) => l.match(/^#{1,6}\s+(.+?)\s*#*$/)?.[1]).find(Boolean);
+  const words = lines.find((l) => /^[^\s#>|<!\-=`]/.test(l) && plain(l));
+  return { title: field('title') ?? (heading ? plain(heading) : null), description: field('description') ?? (words ? plain(words).slice(0, 200) : null) };
+}
+
+// The files in the folder and those beneath it, last changed first. Hidden files and
+// half-written ones (*.tmp) don't count.
+export function localFiles(dir = LOCAL_DIR): LocalFile[] {
+  const list: LocalFile[] = [];
+  const walk = (folder: string, depth: number) => {
+    let names: string[] = [];
+    try { names = readdirSync(folder); } catch { return; }
+    for (const name of names) {
+      if (name.startsWith('.') || /(\.tmp|~)$/.test(name)) continue;
+      const path = join(folder, name);
+      try {
+        const st = statSync(path);
+        if (st.isDirectory()) { if (depth < 4) walk(path, depth + 1); continue; }
+        if (!st.isFile()) continue;
+        const info = /\.(md|markdown|mdx)$/i.test(name) && st.size < 2 * 1024 * 1024 ? markdownInfo(readFileSync(path, 'utf8')) : null;
+        list.push({ path, title: info?.title ?? name, description: info?.description ?? null, modified: st.mtimeMs });
+      } catch {}
+    }
+  };
+  walk(dir, 0);
+  return list.sort((a, b) => b.modified - a.modified);
+}
+
 export async function artifacts(folders: string[]) {
   const found = new Map<string, Artifact>();
   const dirs = new Set(folders.map(projectDir));
@@ -213,7 +323,11 @@ export async function artifacts(folders: string[]) {
     }
   }
   await titlesFromElsewhere(found, dirs);
-  const titles = loadTitles();
+  return finish(found, loadTitles());
+}
+
+// Current titles, duplicates merged, newest first.
+function finish(found: Map<string, Artifact>, titles: Titles) {
   for (const a of found.values()) {
     if (titles[a.url]?.title && !titles[a.url].elsewhere) a.title = titles[a.url].title;
     if (!a.title && a.name) a.title = fromName(a.name);
@@ -339,8 +453,16 @@ export async function main(argv: string[]) {
   }
   const json = argv.includes('--json');
   const folders = argv.filter((a) => a !== '--json');
-  if (!folders.length) throw new Error(USAGE);
-  const list = await artifacts(folders);
+  if (folders[0] === '--files' && folders.length === 1) {
+    mkdirSync(LOCAL_DIR, { recursive: true });
+    const files = localFiles();
+    if (json) return console.log(JSON.stringify(files));
+    for (const f of files) console.log(`${new Date(f.modified).toISOString().slice(0, 16).replace('T', ' ')}  ${f.title}  ${f.path}`);
+    return;
+  }
+  const all = folders[0] === '--all' && folders.length === 1;
+  if (!folders.length || (!all && folders.some((f) => f.startsWith('--')))) throw new Error(USAGE);
+  const list = all ? await everywhere() : await artifacts(folders);
   if (json) return console.log(JSON.stringify(list));
   for (const a of list) console.log(`${a.last.slice(0, 16).replace('T', ' ')}  ${a.created ? 'created' : 'used   '}  ${a.title ?? a.description ?? ''}  ${a.url}`);
 }

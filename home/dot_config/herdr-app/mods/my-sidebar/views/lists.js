@@ -1,6 +1,7 @@
 // Spaces and agents in one block. Combined (the default): tabs for Spaces, with
 // each space's tabs and agents under it, Agents, and Tasks (the PRs I review and the
-// issues assigned to me, with a count of those that have no space: tasks.js). With
+// issues assigned to me, with a count of those that have no space: tasks.js), and
+// Artifacts (artifacts.js), whose pins show above the spaces. With
 // `combined: false` in the settings: the two lists one above the other, as two blocks
 // of this mod would draw them.
 import { div } from "gpui-kit";
@@ -10,10 +11,13 @@ import { Spaces, carry } from "./spaces.js";
 import { isArchiving } from "../git/archive.js";
 import { Agents } from "./agents.js";
 import { Tasks, tasksWaiting } from "./tasks.js";
+import { Artifacts } from "./artifacts.js";
 import { TEXT, Badge, Rail, Icon } from "./ui.js";
 
-const TABS = ["spaces", "agents", "tasks"];
-// `my-sidebar.tasks` (panel-toggle.js) asks every copy to show a tab through this.
+// The narrowest sidebar with room for the Artifacts tab's title; below it, its icon.
+const ARTIFACTS_TITLE = 356;
+const TABS = ["spaces", "agents", "tasks", "artifacts"];
+// `my-sidebar.tasks` and `my-sidebar.all-artifacts` (panel-toggle.js) ask every copy to show a tab through this.
 export const SHOW_TAB_KEY = "my-sidebar.show-tab";
 // A folded space speaks for its agents: the most urgent one's state.
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -25,6 +29,11 @@ export class Lists {
     this.agents = new Agents();
     this.agents.init(props, cx);
     this.tasks = new Tasks(this.spaces);
+    this.artifacts = new Artifacts();
+    this.artifacts.init(props, cx);
+    cx.timer.every(1000, (cx) => {
+      if (this.tab === "artifacts") this.artifacts.tick(cx);
+    });
     this.shownAsk = shared(SHOW_TAB_KEY)?.at ?? 0;
     const stored = localStorage.getItem("lists.tab");
     const saved = stored === "reviews" ? "tasks" : stored; // Tasks was Reviews
@@ -80,6 +89,8 @@ export class Lists {
 
   pick(tab, cx) {
     this.tab = tab;
+    if (tab === "artifacts") this.artifacts.tick(cx);
+    else this.artifacts.input.blur();
     localStorage.setItem("lists.tab", tab);
     cx.notify();
   }
@@ -105,7 +116,11 @@ export class Lists {
       .min_h(0)
       .bg(t.chrome)
       .text_size(TEXT.body)
-      .on_size_change((size, cx) => this.spaces.resized(size, cx));
+      .on_size_change((size, cx) => {
+        const titled = this.spaces.width >= ARTIFACTS_TITLE;
+        this.spaces.resized(size, cx);
+        if (titled !== size.width >= ARTIFACTS_TITLE) cx.notify();
+      });
     this.spaces.under = null;
     this.spaces.quiet = null;
     this.spaces.above = null;
@@ -130,6 +145,7 @@ export class Lists {
     const view = this.agents.readView();
     root.child(this.tabBar(t, view));
     if (this.tab === "tasks") return root.child(this.tasks.render(t));
+    if (this.tab === "artifacts") return root.child(this.artifacts.render());
     if (this.tab !== "spaces") return root.child(this.agents.render({ view, heading: false }));
 
     // Spaces, each with its tabs and agents beneath in tab order, so rows don't move as
@@ -137,11 +153,11 @@ export class Lists {
     const nested = { ...view, sort: { id: "grouped" }, byPriority: false, nested: true };
     const order = [];
     const all = agents();
-    // Pinned agents go above every space, in the Agents tab's Pinned group.
+    // Pinned artifacts go above every space, then pinned agents, in the Agents tab's Pinned group.
     const pinned = view.groups.find((g) => g.id === "pinned");
     const pins = pinned?.members.map((a) => a.address) ?? [];
     order.push(...pins);
-    this.spaces.above = () => (pinned ? this.agents.groupRows(pinned, 0, view, t) : []);
+    this.spaces.above = () => [...this.artifacts.pinRows(t), ...(pinned ? this.agents.groupRows(pinned, 0, view, t) : [])];
     const nest = (lines, row) =>
       h_flex().w_full().min_w(0).children(lines.map((l) => Rail(l))).child(row.flex_1().min_w(0));
     // A space's agents hang from its line; a main space's worktrees come after them,
@@ -283,6 +299,14 @@ export class Lists {
           // Filled while a review request waits: someone's blocked on me.
           .when(this.hasTasks(), (el) =>
             el.child(tab("tasks", "Tasks", waiting.count || null, waiting.urgent)),
+          )
+          // A dot while a pinned file has changes I haven't seen.
+          .child(
+            this.spaces.width >= ARTIFACTS_TITLE
+              ? tab("artifacts", "Artifacts", null).when(this.artifacts.hasUnseen(), (el) =>
+                  el.child(div().size(6).flex_none().rounded(3).bg(t.accent)),
+                )
+              : this.artifactsIcon(t),
           ),
       )
       .child(
@@ -290,7 +314,33 @@ export class Lists {
           ? this.spaces.newSpaceButton()
           : this.tab === "tasks"
             ? this.tasks.refreshButton(t)
-            : this.agents.sortMenu(),
+            : this.tab === "artifacts"
+              ? this.artifacts.refreshButton(t)
+              : this.agents.sortMenu(),
+      );
+  }
+
+  // The Artifacts tab where its title doesn't fit.
+  artifactsIcon(t) {
+    const on = this.tab === "artifacts";
+    return h_flex()
+      .id("lists-tab-artifacts")
+      .relative()
+      .flex_none()
+      .size(24)
+      .justify_center()
+      .items_center()
+      .rounded(6)
+      .cursor_pointer()
+      .tooltip("Artifacts")
+      .accessibility_label("Artifacts")
+      .text_color(on ? t.foreground : t.dim)
+      .when(on, (el) => el.bg(t.selected))
+      .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .on_click((_e, cx) => this.pick("artifacts", cx))
+      .child(Icon("file", 13))
+      .when(this.artifacts.hasUnseen(), (el) =>
+        el.child(div().absolute().top(3).right(3).size(6).rounded(3).bg(t.accent)),
       );
   }
 }

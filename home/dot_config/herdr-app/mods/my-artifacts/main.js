@@ -7,9 +7,11 @@
 // them in the background (`herdr-artifacts refresh-titles`, headless Claude
 // Code), at most every 15 minutes for a space, and re-reads when that's done.
 // This computer only: a remote space's transcripts are on its machine.
+// With props {file} it is that Markdown file, rendered in a tab (document.js).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, exec, home, theme, settings } from "herdr";
+import { spaces, panes, exec, home, props, theme, settings } from "herdr";
+import { Document } from "./document.js";
 
 const TITLES_EVERY = 15 * 60 * 1000;
 const isDoc = (a) => a.description === "Claude Doc" || a.url.includes("/code/artifact/");
@@ -25,10 +27,14 @@ const ago = (iso) => {
 
 export default class MyArtifacts extends View {
   init(_props, cx) {
+    const file = props()?.file;
+    if (file) { this.document = new Document(file, cx); return; }
     this.list = null; this.error = null; this.key = null; this.loading = false;
     this.titlesAt = new Map(); this.retitling = false;
     cx.timer.every(30000, (cx) => this.load(cx, true));
   }
+
+  async close() { this.document?.close(); }
 
   // The space on screen and the folders its agents work in.
   place() {
@@ -84,6 +90,7 @@ export default class MyArtifacts extends View {
   }
 
   render(cx) {
+    if (this.document) return this.document.render();
     this.load(cx, false);
     const t = theme(), list = this.list ?? [], { space } = this.place();
     const empty = this.remote ? "Artifacts are read on this computer; this space is on another machine."

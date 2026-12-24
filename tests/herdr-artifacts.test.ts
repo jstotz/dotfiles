@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { type Artifact, fromCall, fromName, lastJsonArray, merge, projectDir, record, writtenTitle } from '../home/dot_local/lib/herdr-artifacts/main';
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type Artifact, combine, fromCall, fromName, lastJsonArray, localFiles, markdownInfo, merge, projectDir, record, writtenTitle } from '../home/dot_local/lib/herdr-artifacts/main';
 
 test('a published page is created, titled from its description or file', () => {
   const hit = fromCall('Artifact', { file_path: '/tmp/x/metric-alert-triage.html', description: 'Triage of each alert' },
@@ -103,4 +106,37 @@ test('a page seen by its link and by its slug is one entry, under its link', () 
   const list = merge([...found.values()]);
   expect(list).toHaveLength(1);
   expect(list[0]).toMatchObject({ url: 'https://claude.ai/artifact/KXoLk1E3UZRAVyqGy8Di6x', title: 'Review', created: true, last: '2026-12-03T15:22:00Z', sessions: ['s1', 's2'] });
+});
+
+test("transcripts' lists combine as their calls would, whichever is read first", () => {
+  const early: Artifact = { url: 'u', title: 'Old', titled: '1', description: 'was', created: true, first: '1', last: '1', sessions: ['a'], name: 'n' };
+  const late: Artifact = { url: 'u', title: 'New', titled: '2', description: 'is', created: false, first: '2', last: '3', sessions: ['b'] };
+  for (const order of [[early, late], [late, early]]) {
+    const found = new Map<string, Artifact>();
+    for (const a of order) combine(found, a);
+    expect(found.get('u')).toMatchObject({ title: 'New', description: 'is', created: true, first: '1', last: '3', name: 'n' });
+    expect(found.get('u')!.sessions.sort()).toEqual(['a', 'b']);
+  }
+  expect(early.sessions).toEqual(['a']);
+});
+
+test("a Markdown file's title and description", () => {
+  expect(markdownInfo('# Daily **briefing**\n\n> aside\n\nTwo [spaces](x) need you.\n')).toEqual({ title: 'Daily briefing', description: 'Two spaces need you.' });
+  expect(markdownInfo('---\ntitle: "Mine"\ndescription: What it is\n---\n# Other\ntext')).toEqual({ title: 'Mine', description: 'What it is' });
+  expect(markdownInfo('- a\n- b\n')).toEqual({ title: null, description: null });
+});
+
+test('local files: any type, last changed first, no hidden or half-written ones', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'herdr-artifacts-'));
+  mkdirSync(join(dir, 'sub'));
+  const put = (name: string, text: string, at: number) => { writeFileSync(join(dir, name), text); utimesSync(join(dir, name), at, at); };
+  put('briefing.md', '# Briefing\nHello', 100);
+  put('sub/chart.png', 'x', 200);
+  put('.hidden.md', '# No', 300);
+  put('briefing.md.tmp', '# No', 300);
+  expect(localFiles(dir)).toEqual([
+    { path: join(dir, 'sub/chart.png'), title: 'chart.png', description: null, modified: 200000 },
+    { path: join(dir, 'briefing.md'), title: 'Briefing', description: 'Hello', modified: 100000 },
+  ]);
+  expect(localFiles(join(dir, 'none'))).toEqual([]);
 });

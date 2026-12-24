@@ -6,7 +6,7 @@
 // when it holds the keyboard already, hides the panel again. And `prs` (cmd-g):
 // the Branch PR tab, shown or hidden; `issues` and `artifacts` likewise for My Issues
 // and My Artifacts. And `archive-ready`: the list of spaces ready to archive. And
-// `tasks`: the sidebar's Tasks tab. And `link-issues`: the space on screen's Link
+// `tasks`: the sidebar's Tasks tab; `all-artifacts`: its Artifacts tab. And `link-issues`: the space on screen's Link
 // issues dialog. And `start-task:<id>:<link>`: Start for any PR or issue, from
 // my-sidebar-tasks (git/start.js). And `issues-changed`: an issue was linked or
 // unlinked outside Herdr (my-sidebar-issues), so the sidebar reads the links again.
@@ -36,6 +36,7 @@ export class PanelToggle {
         else if (command === "archive-ready") openArchiveReady();
         else if (command === "closed-panes") openClosedHistory();
         else if (command === "tasks") setShared(SHOW_TAB_KEY, { tab: "tasks", at: Date.now() });
+        else if (command === "all-artifacts") setShared(SHOW_TAB_KEY, { tab: "artifacts", at: Date.now() });
         else if (command.startsWith("start-task:")) fileStartRequest(command);
         else if (command === "link-issues") {
           const space = spaces().find((s) => s.active);
