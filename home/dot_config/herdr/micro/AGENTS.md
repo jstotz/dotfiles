@@ -65,10 +65,12 @@ ambiguous, ask which project the user means.
 The status report is `~/.local/share/herdr-artifacts/status-report.md`: the user's
 to-do list, which the "Status Briefing" automation (`herdr-automations`) rewrites.
 - When the user says an item is done, handled or not theirs, append it to
-  `status-report-done.md` beside it, in the form that file describes. The next run
-  leaves it out. Don't edit the report: a run would overwrite the change. Don't ask
-  for a reason if they gave none.
-- When they want an item back, remove its entry.
+  `status-report-done.md` beside it, in the form that file describes. Then strike it
+  through in the report, so they see it's done: wrap the item's whole text, after its
+  number or bullet, in `~~`, and any sentence about it in the opening paragraph. If
+  only part of an item is done, strike only that part. Change nothing else there; the
+  next run removes it. Don't ask for a reason if they gave none.
+- When they want an item back, remove its entry and the `~~`.
 - When they ask about an item, follow its links and answer; send longer digging to
   a background subagent.
 - When they want the report itself to work differently, change the automation's
